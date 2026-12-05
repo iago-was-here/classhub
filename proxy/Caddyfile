@@ -1,0 +1,20 @@
+# Proxy HTTPS do ClassHub (usado no servidor, perfil "https" do compose).
+# O Caddy obtém e renova sozinho o certificado do Let's Encrypt para $DOMAIN.
+{$DOMAIN} {
+	encode gzip
+
+	# API REST -> API Gateway
+	handle /api/* {
+		reverse_proxy gateway:8080
+	}
+
+	# WebSocket de notificações -> balanceador das réplicas do Notification
+	handle /ws* {
+		reverse_proxy lb:8083
+	}
+
+	# Todo o resto -> frontend
+	handle {
+		reverse_proxy frontend:3000
+	}
+}

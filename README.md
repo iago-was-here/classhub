@@ -124,6 +124,18 @@ A aplicação roda em uma instância EC2 com Amazon Linux 2023, usando o mesmo `
 
 O frontend monta as URLs do gateway e do WebSocket a partir do host da página (`frontend/js/config.js`). Por isso, o mesmo código funciona em `localhost` e no IP público.
 
+### HTTPS com domínio gratuito
+
+A aplicação está em **https://classhub.duckdns.org**. O subdomínio gratuito vem do DuckDNS e aponta para o IP da instância. O serviço `caddy` (perfil `https` do compose, configurado em `proxy/Caddyfile`) obtém e renova sozinho um certificado do Let's Encrypt e redireciona HTTP para HTTPS. Ele também roteia `/api/*` para o gateway, `/ws` para o balanceador do Notification (WSS) e o resto para o frontend. No servidor, o `.env` contém:
+
+```sh
+DOMAIN=classhub.duckdns.org
+WS_ALLOWED_ORIGINS=https://classhub.duckdns.org
+COMPOSE_PROFILES=https
+```
+
+Localmente o perfil não é ativado e nada muda.
+
 ## Conceitos de Sistemas Distribuídos Aplicados
 
 * Arquitetura de Microsserviços

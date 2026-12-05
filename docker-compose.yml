@@ -152,6 +152,27 @@ services:
       - message-service
       - notification-service
 
+  # Proxy HTTPS com certificado Let's Encrypt (só no servidor):
+  #   DOMAIN=classhub.duckdns.org docker compose --profile https up -d
+  caddy:
+    image: caddy:2-alpine
+    container_name: caddy
+    restart: unless-stopped
+    profiles: ["https"]
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      DOMAIN: ${DOMAIN:-localhost}
+    volumes:
+      - ./proxy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - frontend
+      - gateway
+      - lb
+
   # Reinicia containers com label autoheal=true que ficarem "unhealthy".
   autoheal:
     image: willfarrell/autoheal:latest
@@ -236,3 +257,5 @@ services:
 volumes:
   postgres_primary_data:
   postgres_replica_data:
+  caddy_data:
+  caddy_config:
