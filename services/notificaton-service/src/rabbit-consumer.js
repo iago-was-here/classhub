@@ -47,13 +47,20 @@ function startRabbitConsumer({
             return;
         }
 
+        // Guarda o canal da entrega: se a conexão cair durante o processamento,
+        // o RabbitMQ reentrega a mensagem e o ack/nack antigo deve ser ignorado.
+        const deliveryChannel = channel;
         try {
-            await onEvent(event);
-            channel.ack(message);
+            await onEvent(event, { redelivered: Boolean(message.fields?.redelivered) });
+            deliveryChannel.ack(message);
         } catch (error) {
             console.error('[Notification Service] Falha ao distribuir evento:', error.message);
             await delay(retryDelayMs);
-            channel.nack(message, false, true);
+            try {
+                deliveryChannel.nack(message, false, true);
+            } catch (nackError) {
+                // Canal já fechado: o broker reentrega a mensagem sozinho.
+            }
         }
     }
 

@@ -25,6 +25,11 @@ const poolReplica = new Pool({
     password: process.env.DB_PASSWORD || 'postgres'
 });
 
+// Conexões ociosas derrubadas pelo banco (ex.: failover) não devem encerrar o processo.
+for (const pool of [poolPrimary, poolReplica]) {
+    pool.on('error', (error) => console.error('[Auth Service] Conexão com o banco perdida:', error.message));
+}
+
 function normalizeEmail(email) {
     return typeof email === 'string' ? email.trim().toLowerCase() : '';
 }

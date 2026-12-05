@@ -16,6 +16,10 @@ const pool = new Pool({
     max: Number(process.env.DB_POOL_MAX || 10),
     connectionTimeoutMillis: 5000
 });
+// Conexões ociosas derrubadas pelo banco (ex.: failover) não devem encerrar o processo.
+pool.on('error', (error) => {
+    console.error('[Message Service] Conexão com o banco perdida:', error.message);
+});
 
 async function start() {
     const migrationsPath = path.join(__dirname, 'migrations');

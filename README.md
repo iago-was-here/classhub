@@ -83,6 +83,36 @@ docker compose -f docker-compose-dev.yml up -d rabbitmq
 docker compose -f docker-compose-dev.yml run --rm --build --no-deps -e RABBITMQ_URL=amqp://guest:guest@rabbitmq:5672 notification-service npm run test:rabbit
 ```
 
+## Tolerância a Falhas
+
+O `docker-compose.yml` sobe a aplicação preparada para continuar funcionando quando um componente falha.
+
+| Falha | Mecanismo | Onde |
+|---|---|---|
+| Uma instância do Message ou do Notification cai | Duas réplicas de cada serviço (`deploy.replicas: 2`) atrás de um balanceador nginx (`lb`), que desvia o tráfego para a réplica viva (`proxy_next_upstream`) | `docker-compose.yml`, `lb/nginx.conf` |
+| Um processo trava ou encerra | `healthcheck` em `/health` e `restart: unless-stopped`; o container `autoheal` reinicia containers marcados como *unhealthy*, já que o Docker sozinho só reinicia containers que encerram | `docker-compose.yml` |
+| Um consumidor morre no meio do processamento | A fila `notifications.message-created.v1` é durável e o ack só é enviado depois do processamento; o RabbitMQ reentrega mensagens sem ack a outra réplica | `services/notificaton-service/src/rabbit-consumer.js` |
+| O banco primário cai | `scripts/db-failover.sh` detecta a queda, isola o primário antigo, promove a réplica (`pg_promote`) e move para ela o apelido de rede `db-primary`, usado por todos os serviços | `scripts/db-failover.sh` |
+
+**Notificações com várias réplicas.** Cada cliente WebSocket fica conectado a uma única réplica, mas a fila de trabalho entrega cada evento a apenas uma delas. Por isso, a réplica que consome o evento o republica na exchange *fanout* `notifications.broadcast.v1`; cada réplica tem uma fila exclusiva ligada a ela e entrega o evento aos seus próprios clientes. O ack na fila de trabalho só acontece depois dessa publicação ser confirmada pelo broker. A entrega é "pelo menos uma vez", então cada réplica descarta `eventId` repetidos.
+
+**Failover do banco.** O apelido `db-primary` funciona como um IP virtual: os serviços não precisam ser reconfigurados nem reiniciados, só abrem novas conexões. Antes de promover a réplica, o script desliga o reinício automático do primário antigo, evitando que ele volte como um segundo primário (*split-brain*). Reintegrar o primário antigo como réplica (com `pg_rewind`) fica fora do escopo; para voltar ao estado inicial, use `docker compose down -v && docker compose up -d`, que apaga os dados.
+
+### Demonstração
+
+Com a stack no ar (`docker compose up -d --build`), rode no Git Bash ou em um terminal Linux:
+
+```sh
+./demo-tolerancia-falhas.sh          # as 4 partes, pausando entre os passos
+./demo-tolerancia-falhas.sh 3        # só uma parte
+./demo-tolerancia-falhas.sh --auto   # sem pausas
+```
+
+1. **Réplicas e balanceamento:** mostra o estado dos healthchecks e requisições alternando entre `classhub-message-service-1` e `-2` (cabeçalho `X-Upstream-Instance`).
+2. **Queda de instância:** mata o processo de uma réplica com `kill -9`. As requisições continuam com HTTP 200 e o Docker reinicia o container (`RestartCount` aumenta). Depois, para uma réplica com `docker stop` e mostra todo o tráfego indo para a outra.
+3. **Reentrega do RabbitMQ:** reinicia o Notification com 10 s de atraso antes do ack (`NOTIFICATION_PROCESSING_DELAY_MS`), envia uma mensagem, mata a réplica que a recebeu e mostra a outra réplica recebendo o mesmo evento marcado como `(REENTREGA)`.
+4. **Failover do banco:** inicia o monitor, para o `postgres-primary`, mostra a promoção da réplica e uma nova mensagem gravada nela. Essa parte deixa o banco no estado pós-failover; rode-a por último.
+
 ## Conceitos de Sistemas Distribuídos Aplicados
 
 * Arquitetura de Microsserviços
@@ -92,7 +122,7 @@ docker compose -f docker-compose-dev.yml run --rm --build --no-deps -e RABBITMQ_
 * API Gateway
 * Identificadores Globais (UUID)
 * Autenticação Stateless com JWT
-* Tolerância inicial a falhas utilizando políticas de reinicialização dos containers
+* Tolerância a falhas: réplicas com balanceamento de carga, healthchecks, reinício automático, reentrega de mensagens e failover do banco
 * Escalabilidade horizontal dos serviços
 
 ## Estrutura do Projeto
@@ -106,6 +136,8 @@ docker compose -f docker-compose-dev.yml run --rm --build --no-deps -e RABBITMQ_
 │   ├── message-service/
 │   └── notification-service/
 ├── database/
+├── lb/                  # balanceador nginx
+├── scripts/             # db-failover.sh
 ├── docker-compose-dev.yml
 └── README.md
 ```
