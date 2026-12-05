@@ -5,6 +5,7 @@
 #   2. Queda de uma instância: o tráfego continua e o container é reiniciado
 #   3. RabbitMQ reentrega uma mensagem quando o consumidor morre antes do ack
 #   4. Failover do banco: a réplica é promovida quando o primário cai
+#   5. DLQ: eventos que falham repetidamente vão para a fila de mensagens mortas
 #
 # Pré-requisito: docker compose up -d --build (stack saudável).
 # Uso: ./demo-tolerancia-falhas.sh [--auto] [parte...]   ex.: ./demo-tolerancia-falhas.sh 3
@@ -20,7 +21,7 @@ PARTS=()
 for arg in "$@"; do
     if [ "$arg" = "--auto" ]; then AUTO=1; else PARTS+=("$arg"); fi
 done
-[ ${#PARTS[@]} -eq 0 ] && PARTS=(1 2 3 4)
+[ ${#PARTS[@]} -eq 0 ] && PARTS=(1 2 3 5 4)   # a parte 4 (failover) roda por último
 
 title() { echo -e "\n${CYAN}=====================================================${NC}"; echo -e "${CYAN}  $*${NC}"; echo -e "${CYAN}=====================================================${NC}"; }
 step()  { echo -e "\n${GREEN}>> $*${NC}"; }
@@ -189,6 +190,39 @@ part4() {
     docker exec -e PGPASSWORD=postgres postgres-replica psql -h 127.0.0.1 -U postgres -d communication \
         -c "SELECT text, created_at FROM messages ORDER BY created_at DESC LIMIT 3;"
     echo -e "${YELLOW}Para voltar ao estado inicial (apaga os dados): docker compose down -v && docker compose up -d${NC}"
+}
+
+# ---------- Parte 5 ----------
+RABBIT_API=${RABBIT_API:-http://localhost:15672/api}
+part5() {
+    title "PARTE 5: FILA DE MENSAGENS MORTAS (DLQ)"
+    docker compose up -d --no-deps notification-service 2>/dev/null
+    wait_healthy notification-service 2
+    local since
+    since=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+    step "Enviando uma mensagem que sempre falha no consumidor (texto com #falha-simulada)..."
+    echo "   POST -> HTTP $(send_message "Mensagem envenenada #falha-simulada")"
+    step "O Notification tenta 3 vezes, com intervalo, e então desiste:"
+    for _ in $(seq 1 30); do
+        docker compose logs --since "$since" notification-service 2>/dev/null | grep -q "DLQ" && break
+        sleep 1
+    done
+    docker compose logs --no-log-prefix --since "$since" notification-service 2>/dev/null | grep -E "tentativa|DLQ"
+    pause
+    step "Publicando direto na fila um evento com JSON inválido (pela API do RabbitMQ)..."
+    curl -s -u guest:guest -H 'Content-Type: application/json' -X POST "$RABBIT_API/exchanges/%2F/amq.default/publish" \
+        -d '{"properties":{},"routing_key":"notifications.message-created.v1","payload":"{isto nao e json","payload_encoding":"string"}' >/dev/null
+    sleep 2
+    docker compose logs --no-log-prefix --since "$since" notification-service 2>/dev/null | grep "JSON inválido"
+    step "As duas mensagens estão paradas na DLQ, sem travar a fila principal:"
+    docker exec rabbitmq rabbitmqctl list_queues -q name messages | grep -E "^name|notifications\.message-created"
+    step "Motivo registrado em cada mensagem da DLQ (cabeçalho x-dead-letter-reason):"
+    curl -s -u guest:guest -H 'Content-Type: application/json' -X POST \
+        "$RABBIT_API/queues/%2F/notifications.message-created.v1.dlq/get" \
+        -d '{"count":10,"ackmode":"ack_requeue_true","encoding":"auto"}' \
+        | grep -o '"x-dead-letter-reason":"[^"]*"' | sed 's/^/   /'
+    echo -e "${YELLOW}A DLQ também aparece no painel do RabbitMQ: http://localhost:15672 (guest/guest)${NC}"
+    pause
 }
 
 setup

@@ -13,6 +13,15 @@
 		reverse_proxy lb:8083
 	}
 
+	# Painel de monitoramento (Dozzle), protegido por senha.
+	# O hash vem do .env: MONITOR_PASSWORD_HASH (gerado com "caddy hash-password").
+	handle /monitor* {
+		basic_auth {
+			{$MONITOR_USER} {$MONITOR_PASSWORD_HASH}
+		}
+		reverse_proxy dozzle:8080
+	}
+
 	# Todo o resto -> frontend
 	handle {
 		reverse_proxy frontend:3000

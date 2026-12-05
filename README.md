@@ -92,6 +92,7 @@ O `docker-compose.yml` sobe a aplicação preparada para continuar funcionando q
 | Uma instância do Message ou do Notification cai | Duas réplicas de cada serviço (`deploy.replicas: 2`) atrás de um balanceador nginx (`lb`), que desvia o tráfego para a réplica viva (`proxy_next_upstream`) | `docker-compose.yml`, `lb/nginx.conf` |
 | Um processo trava ou encerra | `healthcheck` em `/health` e `restart: unless-stopped`; o container `autoheal` reinicia containers marcados como *unhealthy*, já que o Docker sozinho só reinicia containers que encerram | `docker-compose.yml` |
 | Um consumidor morre no meio do processamento | A fila `notifications.message-created.v1` é durável e o ack só é enviado depois do processamento; o RabbitMQ reentrega mensagens sem ack a outra réplica | `services/notificaton-service/src/rabbit-consumer.js` |
+| Um evento falha sempre (mensagem "envenenada") | O consumidor tenta 3 vezes, republicando com o cabeçalho `x-attempts`, e depois move o evento para a fila de mensagens mortas `notifications.message-created.v1.dlq` com o motivo em `x-dead-letter-reason`. Eventos com JSON inválido vão direto para a DLQ. Assim, um evento ruim não trava a fila principal | `services/notificaton-service/src/rabbit-consumer.js` |
 | O banco primário cai | `scripts/db-failover.sh` detecta a queda, isola o primário antigo, promove a réplica (`pg_promote`) e move para ela o apelido de rede `db-primary`, usado por todos os serviços | `scripts/db-failover.sh` |
 
 **Notificações com várias réplicas.** Cada cliente WebSocket fica conectado a uma única réplica, mas a fila de trabalho entrega cada evento a apenas uma delas. Por isso, a réplica que consome o evento o republica na exchange *fanout* `notifications.broadcast.v1`; cada réplica tem uma fila exclusiva ligada a ela e entrega o evento aos seus próprios clientes. O ack na fila de trabalho só acontece depois dessa publicação ser confirmada pelo broker. A entrega é "pelo menos uma vez", então cada réplica descarta `eventId` repetidos.
@@ -103,7 +104,7 @@ O `docker-compose.yml` sobe a aplicação preparada para continuar funcionando q
 Com a stack no ar (`docker compose up -d --build`), rode no Git Bash ou em um terminal Linux:
 
 ```sh
-./demo-tolerancia-falhas.sh          # as 4 partes, pausando entre os passos
+./demo-tolerancia-falhas.sh          # as 5 partes, pausando entre os passos
 ./demo-tolerancia-falhas.sh 3        # só uma parte
 ./demo-tolerancia-falhas.sh --auto   # sem pausas
 ```
@@ -111,7 +112,30 @@ Com a stack no ar (`docker compose up -d --build`), rode no Git Bash ou em um te
 1. **Réplicas e balanceamento:** mostra o estado dos healthchecks e requisições alternando entre `classhub-message-service-1` e `-2` (cabeçalho `X-Upstream-Instance`).
 2. **Queda de instância:** mata o processo de uma réplica com `kill -9`. As requisições continuam com HTTP 200 e o Docker reinicia o container (`RestartCount` aumenta). Depois, para uma réplica com `docker stop` e mostra todo o tráfego indo para a outra.
 3. **Reentrega do RabbitMQ:** reinicia o Notification com 10 s de atraso antes do ack (`NOTIFICATION_PROCESSING_DELAY_MS`), envia uma mensagem, mata a réplica que a recebeu e mostra a outra réplica recebendo o mesmo evento marcado como `(REENTREGA)`.
-4. **Failover do banco:** inicia o monitor, para o `postgres-primary`, mostra a promoção da réplica e uma nova mensagem gravada nela. Essa parte deixa o banco no estado pós-failover; rode-a por último.
+4. **Failover do banco:** inicia o monitor, para o `postgres-primary`, mostra a promoção da réplica e uma nova mensagem gravada nela. Essa parte deixa o banco no estado pós-failover, por isso o script a executa por último.
+5. **DLQ:** envia uma mensagem com `#falha-simulada` (o consumidor está configurado para falhar nela, via `NOTIFICATION_FAIL_ON_TEXT`) e publica um evento com JSON inválido. Mostra as 3 tentativas, as duas mensagens paradas na DLQ e o motivo registrado em cada uma. Para esvaziar a DLQ: `docker exec rabbitmq rabbitmqctl purge_queue notifications.message-created.v1.dlq`.
+
+## Consistência na Replicação
+
+A replicação entre `postgres-primary` e `postgres-replica` é assíncrona: o primário confirma a escrita sem esperar a réplica. É o modelo de **consistência eventual**. A réplica converge em milissegundos, mas uma leitura feita nela logo após a escrita pode não ver o dado. Ainda assim, as escritas continuam rápidas e funcionam mesmo com a réplica fora do ar.
+
+O script `./demo-consistencia.sh` compara esse modelo com a **consistência forte**:
+
+1. Aplica um atraso artificial de 3 s na réplica (`recovery_min_apply_delay`) para tornar o efeito visível.
+2. **Eventual:** escreve no primário, que confirma na hora. A leitura imediata na réplica não encontra o dado (*stale read*), e ele aparece cerca de 3 s depois.
+3. **Forte:** ativa a replicação síncrona (`synchronous_standby_names = '*'`) e escreve com `synchronous_commit = remote_apply`. O COMMIT só retorna depois que a réplica aplica a escrita, cerca de 3 s depois, e a leitura imediata na réplica sempre encontra o dado.
+4. Desfaz as duas configurações ao terminar, inclusive se for interrompido.
+
+O custo da consistência forte é a latência de cada escrita e a disponibilidade: se a única réplica síncrona cair, as escritas param. Por isso o ClassHub usa a replicação assíncrona. O Auth Service lê o login na réplica, mas o cadastro já devolve o token, então o fluxo normal não depende de ler um dado recém-escrito.
+
+## Monitoramento
+
+O serviço `dozzle` é um painel web leve, com cerca de 15 MB de memória, que mostra os logs de cada container e o uso de CPU e memória em tempo real. O Docker socket é montado como somente leitura.
+
+* **Localmente:** http://localhost:9999/monitor (escuta só em `127.0.0.1`).
+* **No servidor:** https://classhub.duckdns.org/monitor, servido pelo Caddy com autenticação básica. O usuário e o hash da senha ficam no `.env` (`MONITOR_USER`, `MONITOR_PASSWORD_HASH`, gerado com `caddy hash-password`). A senha em texto fica só no servidor, em `~/classhub/monitor-password.txt`.
+
+O estado dos healthchecks aparece em `docker compose ps`, e as filas (incluindo a DLQ) no painel do RabbitMQ. Na AWS, o próprio EC2 envia ao CloudWatch, sem custo, as métricas básicas da instância (CPU, rede e disco), visíveis na aba *Monitoramento* da instância no console.
 
 ## Deploy na AWS EC2
 
@@ -145,7 +169,9 @@ Localmente o perfil não é ativado e nada muda.
 * API Gateway
 * Identificadores Globais (UUID)
 * Autenticação Stateless com JWT
-* Tolerância a falhas: réplicas com balanceamento de carga, healthchecks, reinício automático, reentrega de mensagens e failover do banco
+* Tolerância a falhas: réplicas com balanceamento de carga, healthchecks, reinício automático, reentrega de mensagens, fila de mensagens mortas (DLQ) e failover do banco
+* Consistência eventual x forte na replicação do banco
+* Monitoramento dos containers
 * Escalabilidade horizontal dos serviços
 
 ## Estrutura do Projeto

@@ -124,6 +124,9 @@ services:
       WS_ALLOWED_ORIGINS: ${WS_ALLOWED_ORIGINS:-http://localhost:3000,http://127.0.0.1:3000}
       # Usado só pela demo de reentrega (atraso antes do ack). 0 = desligado.
       NOTIFICATION_PROCESSING_DELAY_MS: ${NOTIFICATION_PROCESSING_DELAY_MS:-0}
+      # Demo da DLQ: mensagens com este texto falham sempre e vão para a DLQ.
+      NOTIFICATION_FAIL_ON_TEXT: ${NOTIFICATION_FAIL_ON_TEXT:-#falha-simulada}
+      NOTIFICATION_MAX_ATTEMPTS: 3
     depends_on:
       postgres-primary:
         condition: service_healthy
@@ -164,6 +167,8 @@ services:
       - "443:443"
     environment:
       DOMAIN: ${DOMAIN:-localhost}
+      MONITOR_USER: ${MONITOR_USER:-admin}
+      MONITOR_PASSWORD_HASH: ${MONITOR_PASSWORD_HASH:-}
     volumes:
       - ./proxy/Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy_data:/data
@@ -172,6 +177,21 @@ services:
       - frontend
       - gateway
       - lb
+      - dozzle
+
+  # Monitoramento leve: logs e uso de CPU/memória de cada container em tempo real.
+  # Local: http://localhost:9999/monitor  |  Servidor: https://<dominio>/monitor (com senha, via Caddy)
+  dozzle:
+    image: amir20/dozzle:latest
+    container_name: dozzle
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:9999:8080"
+    environment:
+      DOZZLE_BASE: /monitor
+      DOZZLE_NO_ANALYTICS: "true"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
 
   # Reinicia containers com label autoheal=true que ficarem "unhealthy".
   autoheal:

@@ -1,7 +1,7 @@
 const assert = require('node:assert/strict');
 const { EventEmitter } = require('node:events');
 const { test } = require('node:test');
-const { QUEUE_NAME, startRabbitConsumer } = require('../src/rabbit-consumer');
+const { QUEUE_NAME, DEAD_LETTER_QUEUE, startRabbitConsumer } = require('../src/rabbit-consumer');
 
 function createFakeBroker() {
     let deliver;
@@ -11,11 +11,13 @@ function createFakeBroker() {
     });
     const acknowledgements = [];
     const requeues = [];
+    const published = [];
     const channel = new EventEmitter();
     channel.assertQueue = async (name, options) => {
-        assert.equal(name, QUEUE_NAME);
+        assert.ok([QUEUE_NAME, DEAD_LETTER_QUEUE].includes(name));
         assert.deepEqual(options, { durable: true });
     };
+    channel.sendToQueue = (queue, content, options) => published.push({ queue, content, options });
     channel.prefetch = async (count) => assert.equal(count, 100);
     channel.consume = async (name, handler, options) => {
         assert.equal(name, QUEUE_NAME);
@@ -35,6 +37,7 @@ function createFakeBroker() {
         ready,
         acknowledgements,
         requeues,
+        published,
         deliver: (...args) => deliver(...args),
         connect: async () => connection
     };
@@ -68,26 +71,54 @@ test('acks a valid message event after delivery succeeds', async () => {
     await stop();
 });
 
-test('discards malformed events and requeues delivery failures', async () => {
+const silentLog = { error: () => {} };
+
+test('sends malformed events straight to the dead letter queue', async () => {
     const broker = createFakeBroker();
     const stop = startRabbitConsumer({
         url: 'amqp://test',
         connect: broker.connect,
-        onEvent: async () => { throw new Error('temporary failure'); },
-        retryDelayMs: 1
+        onEvent: async () => {},
+        retryDelayMs: 1,
+        log: silentLog
     });
     await broker.ready;
 
     const invalid = { content: Buffer.from('{invalid') };
     await broker.deliver(invalid);
     assert.deepEqual(broker.acknowledgements, [invalid]);
+    assert.equal(broker.published.length, 1);
+    assert.equal(broker.published[0].queue, DEAD_LETTER_QUEUE);
+    assert.equal(broker.published[0].options.headers['x-dead-letter-reason'], 'JSON inválido');
+    await stop();
+});
 
-    const valid = message({
+test('retries failed events and dead-letters them after the last attempt', async () => {
+    const broker = createFakeBroker();
+    const stop = startRabbitConsumer({
+        url: 'amqp://test',
+        connect: broker.connect,
+        onEvent: async () => { throw new Error('temporary failure'); },
+        retryDelayMs: 1,
+        maxAttempts: 3,
+        log: silentLog
+    });
+    await broker.ready;
+
+    const event = {
         eventId: 'event-2',
         type: 'message.created.v1',
         data: { id: 'message-2', channelId: 'channel-1', authorId: 'user-1', text: 'Olá' }
-    });
-    await broker.deliver(valid);
-    assert.deepEqual(broker.requeues, [{ message: valid, allUpTo: false, requeue: true }]);
+    };
+    await broker.deliver(message(event));
+    assert.equal(broker.published[0].queue, QUEUE_NAME);
+    assert.equal(broker.published[0].options.headers['x-attempts'], 1);
+
+    const lastAttempt = { ...message(event), properties: { headers: { 'x-attempts': 2 } } };
+    await broker.deliver(lastAttempt);
+    assert.equal(broker.published[1].queue, DEAD_LETTER_QUEUE);
+    assert.equal(broker.published[1].options.headers['x-attempts'], 3);
+    assert.equal(broker.acknowledgements.length, 2);
+    assert.deepEqual(broker.requeues, []);
     await stop();
 });

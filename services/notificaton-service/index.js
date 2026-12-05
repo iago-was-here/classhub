@@ -10,6 +10,11 @@ const PORT = Number(process.env.PORT || 8083);
 const INSTANCE = process.env.INSTANCE_NAME || os.hostname();
 // Atraso artificial antes do ack, usado apenas na demonstração de reentrega.
 const PROCESSING_DELAY_MS = Number(process.env.NOTIFICATION_PROCESSING_DELAY_MS || 0);
+// Tentativas antes de mandar o evento para a DLQ, e intervalo entre elas.
+const MAX_ATTEMPTS = Number(process.env.NOTIFICATION_MAX_ATTEMPTS || 3);
+const RETRY_DELAY_MS = Number(process.env.NOTIFICATION_RETRY_DELAY_MS || 2000);
+// Usado só pela demo da DLQ: eventos cujo texto contém este marcador falham sempre.
+const FAIL_ON_TEXT = process.env.NOTIFICATION_FAIL_ON_TEXT || '';
 const RABBITMQ_URL = process.env.RABBITMQ_URL || `amqp://${process.env.RABBITMQ_USER || 'guest'}:${process.env.RABBITMQ_PASSWORD || 'guest'}@${process.env.RABBITMQ_HOST || 'localhost'}:${process.env.RABBITMQ_PORT || 5672}`;
 const authClient = createAuthClient({
     url: process.env.AUTH_URL || 'http://localhost:8081/api/auth/validate'
@@ -70,8 +75,13 @@ const bus = startBroadcastBus({
 
 const stopConsumer = startRabbitConsumer({
     url: RABBITMQ_URL,
-    onEvent: async (event, { redelivered } = {}) => {
-        console.log(`[Notification ${INSTANCE}] Evento ${event.eventId} recebido da fila${redelivered ? ' (REENTREGA)' : ''}`);
+    maxAttempts: MAX_ATTEMPTS,
+    retryDelayMs: RETRY_DELAY_MS,
+    onEvent: async (event, { redelivered, attempts = 1 } = {}) => {
+        console.log(`[Notification ${INSTANCE}] Evento ${event.eventId} recebido da fila${redelivered ? ' (REENTREGA)' : ''} (tentativa ${attempts}/${MAX_ATTEMPTS})`);
+        if (FAIL_ON_TEXT && event.data.text.includes(FAIL_ON_TEXT)) {
+            throw new Error(`falha simulada: texto contém '${FAIL_ON_TEXT}'`);
+        }
         if (PROCESSING_DELAY_MS > 0) {
             console.log(`[Notification ${INSTANCE}] Processando por ${PROCESSING_DELAY_MS} ms antes do ack...`);
             await new Promise((resolve) => setTimeout(resolve, PROCESSING_DELAY_MS));
