@@ -113,6 +113,17 @@ Com a stack no ar (`docker compose up -d --build`), rode no Git Bash ou em um te
 3. **Reentrega do RabbitMQ:** reinicia o Notification com 10 s de atraso antes do ack (`NOTIFICATION_PROCESSING_DELAY_MS`), envia uma mensagem, mata a réplica que a recebeu e mostra a outra réplica recebendo o mesmo evento marcado como `(REENTREGA)`.
 4. **Failover do banco:** inicia o monitor, para o `postgres-primary`, mostra a promoção da réplica e uma nova mensagem gravada nela. Essa parte deixa o banco no estado pós-failover; rode-a por último.
 
+## Deploy na AWS EC2
+
+A aplicação roda em uma instância EC2 com Amazon Linux 2023, usando o mesmo `docker-compose.yml`.
+
+1. No security group, libere as portas 3000 (frontend), 8080 (gateway) e 8083 (WebSocket). Libere a porta 22 apenas para o seu IP.
+2. Na instância, instale o Docker com os plugins Compose e Buildx. Em instâncias de 1 GB, crie um swap de 2 GB, porque a stack tem 12 containers.
+3. Copie o projeto sem `node_modules` e crie um `.env` com `WS_ALLOWED_ORIGINS=http://<IP-PUBLICO>:3000`.
+4. Rode `COMPOSE_PARALLEL_LIMIT=1 docker compose up -d --build`. Os builds sequenciais economizam memória.
+
+O frontend monta as URLs do gateway e do WebSocket a partir do host da página (`frontend/js/config.js`). Por isso, o mesmo código funciona em `localhost` e no IP público.
+
 ## Conceitos de Sistemas Distribuídos Aplicados
 
 * Arquitetura de Microsserviços

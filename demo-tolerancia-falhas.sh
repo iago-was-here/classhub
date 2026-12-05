@@ -66,7 +66,7 @@ send_message() {
 
 request_channels() {
     curl -s -o /dev/null -D - "$GATEWAY/api/channels" -H "Authorization: Bearer $TOKEN" \
-        | tr -d '\r' | awk '/^HTTP/{s=$2} tolower($1)=="x-upstream-instance:"{u=$2} END{print s" "u}'
+        | tr -d '\r' | awk '/^HTTP/{s=$2} tolower($1)=="x-upstream-instance:"{u=$NF} END{print s" "u}'
 }
 
 # ---------- Parte 1 ----------
@@ -104,6 +104,7 @@ part2() {
     docker compose ps --format 'table {{.Name}}\t{{.Status}}' message-service
     pause
     step "Agora uma réplica fica fora do ar por mais tempo (docker stop classhub-message-service-2):"
+    sleep 5   # deixa o lb voltar a considerar a réplica reiniciada como disponível
     docker stop classhub-message-service-2 >/dev/null
     for i in $(seq 1 4); do
         read -r status ip <<<"$(request_channels)"

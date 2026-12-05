@@ -120,7 +120,8 @@ services:
       RABBITMQ_HOST: rabbitmq
       RABBITMQ_PORT: 5672
       AUTH_URL: http://auth-service:8081/api/auth/validate
-      WS_ALLOWED_ORIGINS: http://localhost:3000,http://127.0.0.1:3000
+      # No servidor, defina no .env: WS_ALLOWED_ORIGINS=http://<IP-PUBLICO>:3000
+      WS_ALLOWED_ORIGINS: ${WS_ALLOWED_ORIGINS:-http://localhost:3000,http://127.0.0.1:3000}
       # Usado só pela demo de reentrega (atraso antes do ack). 0 = desligado.
       NOTIFICATION_PROCESSING_DELAY_MS: ${NOTIFICATION_PROCESSING_DELAY_MS:-0}
     depends_on:
