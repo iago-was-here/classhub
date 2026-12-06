@@ -179,7 +179,8 @@
       <!-- Barra de Entrada Flutuante Estilo Gemini -->
       <footer class="chat-bottom-bar">
         <div class="input-floating-card">
-          <button class="input-icon-btn" title="Adicionar anexo ou código">
+          <input type="file" id="attachment-input" accept=".pdf,.png,.jpg,.jpeg,.gif,.txt,.md,.zip,.docx,.xlsx,.pptx" hidden>
+          <button id="btn-attach-file" class="input-icon-btn" title="Enviar arquivo (até 5 MB; o texto digitado vira a legenda)">
             <i class="bi bi-paperclip"></i>
           </button>
           <input 
@@ -419,7 +420,8 @@
           text: message.text,
           time: formatMessageTime(message.createdAt),
           isOwn: message.authorId === user?.id,
-          isAnnouncement: message.kind === 'announcement'
+          isAnnouncement: message.kind === 'announcement',
+          attachment: message.attachment
         }));
       }
 
@@ -449,7 +451,8 @@
               text: notification.data.text,
               time: formatMessageTime(notification.data.createdAt),
               isOwn: notification.data.authorId === user?.id,
-              isAnnouncement: notification.data.kind === 'announcement'
+              isAnnouncement: notification.data.kind === 'announcement',
+              attachment: notification.data.attachment
             });
           });
 
@@ -539,7 +542,47 @@
       });
 
       // 5. Mensageria e Envio de Mensagens
-      function appendMessage({ id, name, username, text, time, isOwn = false, isSystem = false, isAnnouncement = false }) {
+      function formatFileSize(bytes) {
+        if (bytes < 1024) return `${bytes} B`;
+        if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+        return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+      }
+
+      // O download precisa do token, então é feito via fetch + blob (um link simples não envia o header).
+      async function downloadAttachment(channelId, attachment) {
+        const response = await fetch(`${CONFIG.GATEWAY_URL}/api/channels/${channelId}/attachments/${attachment.id}`, {
+          headers: { Authorization: `Bearer ${token}` }
+        });
+        if (!response.ok) {
+          const data = await response.json().catch(() => ({}));
+          throw new Error(data.error || 'Não foi possível baixar o arquivo.');
+        }
+        const url = URL.createObjectURL(await response.blob());
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = attachment.filename;
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+      }
+
+      function renderAttachmentCard(attachment) {
+        const channelId = activeChannel?.id;
+        const card = document.createElement('button');
+        card.type = 'button';
+        card.className = 'msg-attachment';
+        card.title = 'Baixar arquivo';
+        card.innerHTML = '<i class="bi bi-file-earmark-arrow-down"></i><span class="msg-attachment-name"></span><small class="msg-attachment-size"></small>';
+        card.querySelector('.msg-attachment-name').textContent = attachment.filename;
+        card.querySelector('.msg-attachment-size').textContent = formatFileSize(attachment.size);
+        card.addEventListener('click', () => {
+          downloadAttachment(channelId, attachment).catch(showOperationError);
+        });
+        return card;
+      }
+
+      function appendMessage({ id, name, username, text, time, isOwn = false, isSystem = false, isAnnouncement = false, attachment = null }) {
         if (id && renderedMessageIds.has(id)) return;
         if (id) renderedMessageIds.add(id);
         const row = document.createElement('div');
@@ -552,6 +595,11 @@
         row.querySelector('.msg-author-username').textContent = username || '';
         row.querySelector('.msg-time').textContent = `• ${time}`;
         row.querySelector('.msg-bubble').textContent = text;
+        if (attachment) {
+          // Sem legenda, o texto é o próprio nome do arquivo: mostra só o cartão.
+          if (text === attachment.filename) row.querySelector('.msg-bubble').remove();
+          row.querySelector('.msg-body-wrapper').appendChild(renderAttachmentCard(attachment));
+        }
         if (isAnnouncement) {
           const badge = document.createElement('span');
           badge.className = 'msg-announcement-badge';
@@ -597,13 +645,60 @@
             text: message.text,
             time: formatMessageTime(message.createdAt),
             isOwn: true,
-            isAnnouncement: message.kind === 'announcement'
+            isAnnouncement: message.kind === 'announcement',
+            attachment: message.attachment
           });
         } catch (error) {
           chatInput.value = text;
           showOperationError(error);
         }
       }
+
+      // Upload de arquivos: o texto digitado vira a legenda.
+      const MAX_ATTACHMENT_BYTES = 5 * 1024 * 1024;
+      const attachmentInput = document.getElementById('attachment-input');
+      const attachBtn = document.getElementById('btn-attach-file');
+
+      attachBtn.addEventListener('click', () => {
+        if (!activeChannel) return;
+        attachmentInput.click();
+      });
+
+      attachmentInput.addEventListener('change', async () => {
+        const file = attachmentInput.files[0];
+        attachmentInput.value = '';
+        if (!file || !activeChannel) return;
+        if (file.size > MAX_ATTACHMENT_BYTES) {
+          showOperationError(new Error('O arquivo deve ter no máximo 5 MB.'));
+          return;
+        }
+        const caption = chatInput.value.trim();
+        const params = new URLSearchParams({ filename: file.name });
+        if (caption) params.set('caption', caption);
+        attachBtn.disabled = true;
+        try {
+          const data = await apiRequest(`/api/channels/${activeChannel.id}/attachments?${params}`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/octet-stream' },
+            body: file
+          });
+          chatInput.value = '';
+          const message = data.message;
+          appendMessage({
+            id: message.id,
+            name: message.author || displayName,
+            username: message.author ? `@${message.author}` : displayUsername,
+            text: message.text,
+            time: formatMessageTime(message.createdAt),
+            isOwn: true,
+            attachment: message.attachment
+          });
+        } catch (error) {
+          showOperationError(error);
+        } finally {
+          attachBtn.disabled = false;
+        }
+      });
 
       const sendBtn = document.getElementById('chat-send-btn');
       sendBtn.addEventListener('click', publishMessage);

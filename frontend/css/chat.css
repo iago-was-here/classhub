@@ -632,6 +632,43 @@ a.btn-join-by-code {
   font-size: 0.84rem;
 }
 
+.msg-attachment {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.6rem;
+  margin-top: 0.35rem;
+  max-width: 100%;
+  padding: 0.6rem 0.9rem;
+  border-radius: 12px;
+  background-color: var(--bg-card);
+  border: 1px solid var(--border-color);
+  color: var(--text-primary);
+  font-size: 0.88rem;
+  cursor: pointer;
+  text-align: left;
+  transition: border-color 0.2s;
+}
+
+.msg-attachment:hover {
+  border-color: var(--crimson-primary);
+}
+
+.msg-attachment i {
+  font-size: 1.3rem;
+  color: var(--crimson-primary);
+}
+
+.msg-attachment-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.msg-attachment-size {
+  color: var(--text-dim);
+  white-space: nowrap;
+}
+
 .msg-announcement .msg-bubble {
   background: linear-gradient(135deg, rgba(245, 158, 11, 0.14) 0%, rgba(245, 158, 11, 0.06) 100%);
   border: 1px solid rgba(245, 158, 11, 0.45);
