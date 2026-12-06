@@ -12,7 +12,7 @@
 # Uso: ./demo-consistencia.sh [--auto]
 
 export MSYS_NO_PATHCONV=1
-cd "$(dirname "$0")"
+cd "$(dirname "$0")/.."
 env_from_file() { [ -f .env ] && sed -n "s/^$1=//p" .env | tail -n 1 | tr -d '\r"'"'"; }
 PG_PASS=${POSTGRES_PASSWORD:-$(env_from_file POSTGRES_PASSWORD)}; PG_PASS=${PG_PASS:-postgres}
 GREEN='\033[0;32m'; CYAN='\033[0;36m'; RED='\033[0;31m'; YELLOW='\033[1;33m'; NC='\033[0m'

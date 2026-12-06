@@ -12,7 +12,7 @@
 #      --auto não pausa entre os passos.
 
 export MSYS_NO_PATHCONV=1
-cd "$(dirname "$0")"
+cd "$(dirname "$0")/.."
 
 GREEN='\033[0;32m'; CYAN='\033[0;36m'; RED='\033[0;31m'; YELLOW='\033[1;33m'; NC='\033[0m'
 # O gateway (porta 8080) não é mais exposto: tudo passa pelo Caddy em https://$DOMAIN.
