@@ -34,6 +34,12 @@ class NotFoundError extends AppError {
     }
 }
 
+class ConflictError extends AppError {
+    constructor(message = 'Conflito com o estado atual do recurso') {
+        super(message, 409);
+    }
+}
+
 class ServiceUnavailableError extends AppError {
     constructor(message = 'Serviço indisponível') {
         super(message, 503);
@@ -52,13 +58,21 @@ class NotChannelMemberError extends ForbiddenError {
     }
 }
 
+class ChannelCreatorCannotLeaveError extends ConflictError {
+    constructor(message = 'O criador do canal não pode sair dele') {
+        super(message);
+    }
+}
+
 module.exports = {
     AppError,
     ValidationError,
     UnauthorizedError,
     ForbiddenError,
     NotFoundError,
+    ConflictError,
     ServiceUnavailableError,
     ChannelNotFoundError,
-    NotChannelMemberError
+    NotChannelMemberError,
+    ChannelCreatorCannotLeaveError
 };

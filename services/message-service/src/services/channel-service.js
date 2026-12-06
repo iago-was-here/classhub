@@ -1,7 +1,11 @@
 /**
  * Casos de uso de canais de disciplina: listagem, criação (RBAC) e inscrições.
  */
-const { ForbiddenError } = require('../domain/errors');
+const {
+    ChannelCreatorCannotLeaveError,
+    ChannelNotFoundError,
+    ForbiddenError
+} = require('../domain/errors');
 const { canCreateChannel } = require('../domain/roles');
 const { validateChannelInput } = require('../domain/validation');
 
@@ -24,8 +28,15 @@ function createChannelService({ repository }) {
             return repository.subscribe({ channelId, userId: user.id });
         },
 
-        unsubscribe({ user, channelId }) {
-            return repository.unsubscribe({ channelId, userId: user.id });
+        /**
+         * Sai do canal (idempotente). O criador não pode sair, para o canal não
+         * ficar sem dono. Retorna true quando a inscrição foi removida.
+         */
+        async unsubscribe({ user, channelId }) {
+            const result = await repository.unsubscribe({ channelId, userId: user.id });
+            if (!result) throw new ChannelNotFoundError();
+            if (result.createdBy === user.id) throw new ChannelCreatorCannotLeaveError();
+            return result.removed;
         }
     };
 }

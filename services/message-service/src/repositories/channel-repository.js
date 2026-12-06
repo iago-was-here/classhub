@@ -72,14 +72,32 @@ function createChannelRepository(pool) {
             return false;
         },
 
+        /**
+         * Remove a inscrição em um único comando, sem nunca remover o criador do
+         * canal. Retorna null quando o canal não existe; caso contrário, o criador
+         * do canal e se alguma inscrição foi de fato removida (a regra de negócio
+         * fica no channel-service).
+         */
         async unsubscribe({ channelId, userId }) {
             const result = await pool.query(
-                'DELETE FROM channel_members WHERE channel_id = $1 AND user_id = $2 RETURNING channel_id',
+                `WITH target AS (
+                     SELECT id, created_by FROM channels WHERE id = $1
+                 ), removed AS (
+                     DELETE FROM channel_members AS members
+                     USING target
+                     WHERE members.channel_id = target.id
+                       AND members.user_id = $2
+                       AND target.created_by <> $2
+                     RETURNING members.channel_id
+                 )
+                 SELECT target.created_by,
+                        (SELECT COUNT(*) FROM removed)::integer AS removed_count
+                 FROM target`,
                 [channelId, userId]
             );
-            if (result.rowCount > 0) return true;
-            await assertChannelExists(pool, channelId);
-            return false;
+            if (result.rowCount === 0) return null;
+            const row = result.rows[0];
+            return { createdBy: row.created_by, removed: row.removed_count > 0 };
         }
     };
 }
