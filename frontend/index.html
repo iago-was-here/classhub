@@ -36,6 +36,9 @@
         <button id="btn-open-new-channel" class="btn-new-channel">
           <i class="bi bi-plus-lg"></i> Novo canal de disciplina
         </button>
+        <button id="btn-join-by-code" class="btn-join-by-code">
+          <i class="bi bi-key"></i> Entrar com código
+        </button>
       </div>
 
       <!-- Campo de Pesquisa Rápida -->
@@ -130,6 +133,16 @@
         </div>
 
         <div class="chat-header-actions">
+          <div id="invite-code-box" class="invite-code-box" hidden>
+            <span>Código:</span>
+            <code id="invite-code-value"></code>
+            <button id="btn-copy-invite-code" class="btn-icon-subtle" title="Copiar código">
+              <i class="bi bi-clipboard"></i>
+            </button>
+            <button id="btn-regenerate-invite-code" class="btn-icon-subtle" title="Gerar outro código (o atual deixa de valer)">
+              <i class="bi bi-arrow-repeat"></i>
+            </button>
+          </div>
           <button id="btn-leave-channel" class="btn-leave-channel" title="Sair do canal" hidden>
             <i class="bi bi-box-arrow-left"></i>
             <span>Sair do canal</span>
@@ -289,6 +302,19 @@
       const messagesContainer = document.getElementById('messages-container');
       const messagesStream = document.getElementById('messages-stream');
       const leaveChannelBtn = document.getElementById('btn-leave-channel');
+      const inviteCodeBox = document.getElementById('invite-code-box');
+      const inviteCodeValueEl = document.getElementById('invite-code-value');
+      const isAdmin = user?.role === 'admin';
+
+      function renderInviteCode(channel) {
+        inviteCodeBox.hidden = !channel?.inviteCode;
+        inviteCodeValueEl.textContent = channel?.inviteCode || '';
+      }
+
+      function askInviteCode(message) {
+        const code = window.prompt(message);
+        return code === null ? null : code.trim();
+      }
 
       async function apiRequest(path, options = {}) {
         const response = await fetch(`${CONFIG.GATEWAY_URL}${path}`, {
@@ -315,7 +341,7 @@
             item.querySelector('.channel-name').textContent = channel.name;
             item.querySelector('.channel-membership').textContent = channel.isMember
               ? `${channel.memberCount} membro(s)`
-              : 'Inscrever-se';
+              : (isAdmin ? 'Entrar' : 'Requer código');
             item.addEventListener('click', () => {
               selectChannel(channel).catch(showOperationError);
               closeSidebarMobile();
@@ -337,6 +363,7 @@
 
         activeChannel = null;
         leaveChannelBtn.hidden = true;
+        renderInviteCode(null);
         activeTitleEl.textContent = 'Selecione ou crie um canal';
         activeDescEl.textContent = 'Inscreva-se em um canal para acompanhar as mensagens.';
         welcomeTitleEl.textContent = 'Nenhum canal inscrito';
@@ -348,13 +375,20 @@
 
       async function selectChannel(channel) {
         if (!channel.isMember) {
-          await apiRequest(`/api/channels/${channel.id}/subscriptions`, { method: 'POST' });
+          // Admins entram sem código; os demais precisam do código de convite do canal.
+          const inviteCode = isAdmin ? undefined : askInviteCode(`Informe o código de convite do canal #${channel.name}:`);
+          if (inviteCode === null) return;
+          await apiRequest(`/api/channels/${channel.id}/subscriptions`, {
+            method: 'POST',
+            body: JSON.stringify({ inviteCode })
+          });
           channel.isMember = true;
           channel.memberCount += 1;
         }
         activeChannel = channel;
         // O criador não pode sair do próprio canal (regra do Message Service).
         leaveChannelBtn.hidden = channel.createdBy === user?.id;
+        renderInviteCode(channel);
         activeTitleEl.textContent = `# ${channel.name}`;
         activeDescEl.textContent = channel.description || `Discussões e tópicos de ${channel.name}.`;
         welcomeTitleEl.textContent = `Bem-vindo(a) ao canal #${channel.name}!`;
@@ -443,6 +477,40 @@
 
       leaveChannelBtn.addEventListener('click', () => {
         leaveActiveChannel().catch(showOperationError);
+      });
+
+      // Entrar em um canal só com o código de convite
+      async function joinByInviteCode() {
+        const inviteCode = askInviteCode('Informe o código de convite do canal:');
+        if (!inviteCode) return;
+        const data = await apiRequest('/api/channels/join', {
+          method: 'POST',
+          body: JSON.stringify({ inviteCode })
+        });
+        activeChannel = { id: data.channelId };
+        await loadChannels();
+      }
+
+      document.getElementById('btn-join-by-code').addEventListener('click', () => {
+        joinByInviteCode().catch(showOperationError);
+        closeSidebarMobile();
+      });
+
+      // Código de convite (visível só para o criador do canal e admins)
+      document.getElementById('btn-copy-invite-code').addEventListener('click', () => {
+        if (!activeChannel?.inviteCode) return;
+        navigator.clipboard?.writeText(activeChannel.inviteCode).catch(() => {});
+      });
+
+      document.getElementById('btn-regenerate-invite-code').addEventListener('click', () => {
+        const channel = activeChannel;
+        if (!channel || !window.confirm('Gerar outro código? O código atual deixa de valer.')) return;
+        apiRequest(`/api/channels/${channel.id}/invite-code`, { method: 'POST' })
+          .then((data) => {
+            channel.inviteCode = data.inviteCode;
+            if (activeChannel === channel) renderInviteCode(channel);
+          })
+          .catch(showOperationError);
       });
 
       // Busca de Canais na Sidebar
