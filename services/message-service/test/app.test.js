@@ -1,6 +1,6 @@
 const assert = require('node:assert/strict');
 const { after, before, test } = require('node:test');
-const { createApp } = require('../src/app');
+const { createApp } = require('../src/http/app');
 const { NotChannelMemberError } = require('../src/domain/errors');
 const CHANNEL_ID = '123e4567-e89b-42d3-a456-426614174000';
 

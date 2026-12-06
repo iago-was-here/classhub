@@ -1,6 +1,6 @@
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
-const { createApp } = require('../src/app');
+const { createApp } = require('../src/http/app');
 const { LamportClock, parseLamportTimestamp } = require('../src/distributed/lamport-clock');
 const { createPeerNotifier } = require('../src/distributed/peer-notifier');
 

@@ -1,6 +1,6 @@
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
-const { createApp } = require('../src/app');
+const { createApp } = require('../src/http/app');
 const { createBullyCoordinator, parseNodeId, parsePeerNodes } = require('../src/distributed/bully-election');
 
 const silentLog = { log: () => {}, warn: () => {}, error: () => {} };
