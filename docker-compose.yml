@@ -19,6 +19,8 @@ x-message-env: &message-env
   RABBITMQ_HOST: rabbitmq
   RABBITMQ_PORT: 5672
   AUTH_URL: http://auth-service:8081/api/auth/validate
+  ELECTION_HEARTBEAT_INTERVAL_MS: ${ELECTION_HEARTBEAT_INTERVAL_MS:-1000}
+  ELECTION_TIMEOUT_MS: ${ELECTION_TIMEOUT_MS:-3000}
 
 x-message-service: &message-service
   build:
@@ -107,7 +109,9 @@ services:
     environment:
       <<: *message-env
       INSTANCE_ID: message-1
+      NODE_ID: 1
       PEER_URLS: http://message-2:8082,http://message-3:8082
+      PEER_NODES: 2=http://message-2:8082,3=http://message-3:8082
 
   message-2:
     <<: *message-service
@@ -115,7 +119,9 @@ services:
     environment:
       <<: *message-env
       INSTANCE_ID: message-2
+      NODE_ID: 2
       PEER_URLS: http://message-1:8082,http://message-3:8082
+      PEER_NODES: 1=http://message-1:8082,3=http://message-3:8082
 
   message-3:
     <<: *message-service
@@ -123,7 +129,9 @@ services:
     environment:
       <<: *message-env
       INSTANCE_ID: message-3
+      NODE_ID: 3
       PEER_URLS: http://message-1:8082,http://message-2:8082
+      PEER_NODES: 1=http://message-1:8082,2=http://message-2:8082
 
   notification-service:
     build:

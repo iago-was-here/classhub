@@ -19,6 +19,7 @@ function createApp({
     instanceId = process.env.INSTANCE_ID || os.hostname(),
     lamportClock = new LamportClock(),
     peerNotifier = createPeerNotifier({ instanceId }),
+    electionCoordinator = null,
     log = console
 }) {
     const app = express();
@@ -247,6 +248,52 @@ function createApp({
             receivedTimestamp,
             lamportTimestamp: updatedTimestamp
         });
+    });
+
+    app.get('/internal/election', (req, res) => {
+        if (!electionCoordinator) {
+            return res.status(200).json({ instanceId, role: 'STANDALONE', isLeader: false, leaderId: null });
+        }
+        return res.status(200).json(electionCoordinator.getState());
+    });
+
+    app.post('/internal/election/message', (req, res) => {
+        if (!electionCoordinator) {
+            return res.status(503).json({ ok: false, error: 'Eleição não configurada' });
+        }
+        const fromId = Number(req.body?.fromId);
+        if (!Number.isInteger(fromId) || fromId < 0) {
+            return res.status(400).json({ ok: false, error: 'fromId inválido' });
+        }
+        return res.status(200).json(
+            electionCoordinator.handleElectionMessage({ fromId, fromInstance: req.body?.fromInstance })
+        );
+    });
+
+    app.post('/internal/election/coordinator', (req, res) => {
+        if (!electionCoordinator) {
+            return res.status(503).json({ accepted: false, error: 'Eleição não configurada' });
+        }
+        const leaderId = Number(req.body?.leaderId);
+        if (!Number.isInteger(leaderId) || leaderId < 0) {
+            return res.status(400).json({ accepted: false, error: 'leaderId inválido' });
+        }
+        return res.status(200).json(
+            electionCoordinator.handleCoordinator({ leaderId, instanceId: req.body?.instanceId })
+        );
+    });
+
+    app.post('/internal/election/heartbeat', (req, res) => {
+        if (!electionCoordinator) {
+            return res.status(503).json({ ok: false, error: 'Eleição não configurada' });
+        }
+        const leaderId = Number(req.body?.leaderId);
+        if (!Number.isInteger(leaderId) || leaderId < 0) {
+            return res.status(400).json({ ok: false, error: 'leaderId inválido' });
+        }
+        return res.status(200).json(
+            electionCoordinator.handleHeartbeat({ leaderId, instanceId: req.body?.instanceId })
+        );
     });
 
     app.use((error, req, res, next) => {
