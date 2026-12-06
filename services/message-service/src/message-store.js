@@ -42,7 +42,20 @@ async function assertChannelMembership(queryable, channelId, userId) {
     if (!result.rows[0].user_id) throw new NotChannelMemberError('Inscrição no canal obrigatória');
 }
 
-function createMessageStore(pool) {
+// readPool: conexão com a réplica (postgres-replica), usada só para o histórico
+// de mensagens. A replicação é assíncrona, então essa leitura tem consistência
+// eventual. Se a réplica falhar, a leitura é repetida no primário (pool).
+function createMessageStore(pool, { readPool = pool, log = console } = {}) {
+    async function queryForRead(sql, params) {
+        if (readPool === pool) return pool.query(sql, params);
+        try {
+            return await readPool.query(sql, params);
+        } catch (error) {
+            log.warn(`[Message Service] Réplica indisponível (${error.message}); lendo no primário.`);
+            return pool.query(sql, params);
+        }
+    }
+
     return {
         async healthCheck() {
             await pool.query('SELECT 1');
@@ -156,8 +169,11 @@ function createMessageStore(pool) {
         },
 
         async list({ channelId, userId, limit, before }) {
+            // Inscrição verificada no primário (consistência forte): quem acabou de
+            // entrar no canal já pode ler e quem saiu perde o acesso na hora.
             await assertChannelMembership(pool, channelId, userId);
-            const result = await pool.query(
+            // Histórico lido na réplica (consistência eventual).
+            const result = await queryForRead(
                 `SELECT m.id, m.user_id, u.username AS author, m.text,
                         m.lamport_timestamp, m.instance_id, m.created_at
                  FROM messages m

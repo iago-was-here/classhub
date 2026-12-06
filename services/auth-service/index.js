@@ -27,17 +27,10 @@ const poolPrimary = new Pool({
     password: process.env.DB_PASSWORD || 'postgres'
 });
 
-const poolReplica = new Pool({
-    host: process.env.DB_REPLICA_HOST || 'postgres-replica',
-    port: process.env.DB_REPLICA_PORT || process.env.DB_PORT || 5432,
-    database: process.env.DB_NAME || 'communication',
-    user: process.env.DB_USER || 'postgres',
-    password: process.env.DB_PASSWORD || 'postgres'
-});
-
-for (const pool of [poolPrimary, poolReplica]) {
-    pool.on('error', (error) => console.error('[Auth Service] Conexão com o banco perdida:', error.message));
-}
+// O Auth Service lê e escreve só no primário: login, troca de senha e mudança
+// de papel precisam ver o dado mais recente (read-your-writes). A leitura na
+// réplica fica no histórico de mensagens do Message Service (ver README).
+poolPrimary.on('error', (error) => console.error('[Auth Service] Conexão com o banco perdida:', error.message));
 
 async function ensureSchema() {
     await poolPrimary.query(`
@@ -323,6 +316,23 @@ async function resetUserPassword(req, res) {
     const updatedUser = updated.rows[0];
     return res.status(200).json({ user: publicUser(updatedUser), token: createToken(updatedUser) });
 }
+
+// Healthcheck usado pelo Docker/autoheal. Responde 200 enquanto o processo
+// atende requisições, mesmo com o banco fora do ar: a validação de JWT não usa
+// o banco, e reiniciar o serviço não resolveria uma queda do PostgreSQL (o
+// failover cuida disso). O estado do banco vai no corpo da resposta.
+app.get('/health', async (req, res) => {
+    let database = 'ok';
+    try {
+        await Promise.race([
+            poolPrimary.query('SELECT 1'),
+            new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), 1000))
+        ]);
+    } catch (error) {
+        database = 'indisponível';
+    }
+    res.status(200).json({ status: 'Auth OK', database });
+});
 
 app.post('/api/auth/check', (req, res, next) => check(req, res).catch(next));
 app.post('/api/auth/create_user', (req, res, next) => createUser(req, res).catch(next));

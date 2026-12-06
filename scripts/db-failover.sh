@@ -14,6 +14,9 @@ export MSYS_NO_PATHCONV=1   # Git Bash no Windows: não converter caminhos
 PRIMARY=postgres-primary
 REPLICA=postgres-replica
 ALIAS=db-primary
+# Senha do PostgreSQL: do ambiente ou do .env na raiz do projeto (padrão: postgres).
+ENV_FILE="$(dirname "$0")/../.env"
+PG_PASS=${POSTGRES_PASSWORD:-$([ -f "$ENV_FILE" ] && sed -n 's/^POSTGRES_PASSWORD=//p' "$ENV_FILE" | tail -n 1 | tr -d '\r"'"'"'"')}; PG_PASS=${PG_PASS:-postgres}
 MAX_FAILS=${MAX_FAILS:-3}
 INTERVAL=${INTERVAL:-2}
 
@@ -45,7 +48,7 @@ docker stop "$PRIMARY" >/dev/null 2>&1
 
 # 2. Promove a réplica a primário (sai do modo somente leitura).
 log "Promovendo $REPLICA a primário..."
-docker exec -e PGPASSWORD=postgres "$REPLICA" \
+docker exec -e PGPASSWORD="$PG_PASS" "$REPLICA" \
     psql -h 127.0.0.1 -U postgres -d communication -tAc "SELECT pg_promote(true, 30);" >/dev/null || {
     log "ERRO: não foi possível promover a réplica"; exit 1; }
 
@@ -55,6 +58,6 @@ log "Movendo o apelido '$ALIAS' para $REPLICA na rede $NETWORK..."
 docker network disconnect "$NETWORK" "$REPLICA"
 docker network connect --alias "$ALIAS" --alias "$REPLICA" "$NETWORK" "$REPLICA"
 
-IN_RECOVERY=$(docker exec -e PGPASSWORD=postgres "$REPLICA" \
+IN_RECOVERY=$(docker exec -e PGPASSWORD="$PG_PASS" "$REPLICA" \
     psql -h 127.0.0.1 -U postgres -d communication -tAc "SELECT pg_is_in_recovery();")
 log "Failover concluído. $REPLICA em recuperação? $IN_RECOVERY (f = aceita escrita)"

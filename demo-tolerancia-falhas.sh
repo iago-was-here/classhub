@@ -18,6 +18,9 @@ GREEN='\033[0;32m'; CYAN='\033[0;36m'; RED='\033[0;31m'; YELLOW='\033[1;33m'; NC
 # O gateway (porta 8080) não é mais exposto: tudo passa pelo Caddy em https://$DOMAIN.
 # DOMAIN e ADMIN_SECRET vêm do ambiente ou do .env (lido sem "source", pois hashes bcrypt contêm '$').
 env_from_file() { [ -f .env ] && sed -n "s/^$1=//p" .env | tail -n 1 | tr -d '\r"'"'"; }
+PG_PASS=${POSTGRES_PASSWORD:-$(env_from_file POSTGRES_PASSWORD)}; PG_PASS=${PG_PASS:-postgres}
+RABBIT_USER=${RABBITMQ_USER:-$(env_from_file RABBITMQ_USER)}; RABBIT_USER=${RABBIT_USER:-guest}
+RABBIT_PASS=${RABBITMQ_PASSWORD:-$(env_from_file RABBITMQ_PASSWORD)}; RABBIT_PASS=${RABBIT_PASS:-guest}
 DOMAIN=${DOMAIN:-$(env_from_file DOMAIN)}; DOMAIN=${DOMAIN:-localhost}
 ADMIN_SECRET=${ADMIN_SECRET:-$(env_from_file ADMIN_SECRET)}
 GATEWAY=${GATEWAY:-https://$DOMAIN}
@@ -58,9 +61,9 @@ name_of_ip() {
 }
 
 wait_healthy() {
-    local service=$1 expected=$2
+    local service=$1 expected=$2   # $1 pode ter vários serviços, ex.: "message-1 message-2 message-3"
     for _ in $(seq 1 60); do
-        healthy=$(docker compose ps "$service" --format '{{.Status}}' 2>/dev/null | grep -c '(healthy)')
+        healthy=$(docker compose ps $service --format '{{.Status}}' 2>/dev/null | grep -c '(healthy)')
         [ "$healthy" -ge "$expected" ] && return 0
         sleep 2
     done
@@ -95,9 +98,9 @@ request_channels() {
 part1() {
     title "PARTE 1: RÉPLICAS, HEALTHCHECK E BALANCEAMENTO"
     step "Containers e estado do healthcheck:"
-    docker compose ps --format 'table {{.Name}}\t{{.Status}}' message-service notification-service lb autoheal
+    docker compose ps --format 'table {{.Name}}\t{{.Status}}' message-1 message-2 message-3 notification-service lb autoheal
     pause
-    step "6 requisições ao Gateway. O nginx (lb) alterna entre as réplicas do Message Service:"
+    step "6 requisições ao Gateway. O nginx (lb) alterna entre as 3 instâncias do Message Service:"
     for i in $(seq 1 6); do
         read -r status ip <<<"$(request_channels)"
         echo "   requisição $i -> HTTP $status atendida por $(name_of_ip "${ip%%:*}")"
@@ -108,33 +111,33 @@ part1() {
 # ---------- Parte 2 ----------
 part2() {
     title "PARTE 2: QUEDA DE UMA INSTÂNCIA (CRASH)"
-    local victim=classhub-message-service-1
+    local victim=message-1
     local before
     before=$(docker inspect -f '{{.RestartCount}}' $victim)
     step "Derrubando o processo Node de $victim (kill -9, simula um crash)..."
     pause
     docker exec $victim pkill -9 node
-    step "Requisições continuam funcionando durante a queda (o lb desvia para a outra réplica):"
+    step "Requisições continuam funcionando durante a queda (o lb desvia para as outras instâncias):"
     for i in $(seq 1 6); do
         read -r status ip <<<"$(request_channels)"
         echo "   requisição $i -> HTTP $status atendida por $(name_of_ip "${ip%%:*}")"
         sleep 0.5
     done
     step "A política restart: unless-stopped reinicia o container sozinho:"
-    wait_healthy message-service 2
+    wait_healthy "message-1 message-2 message-3" 3
     echo "   RestartCount de $victim: $before -> $(docker inspect -f '{{.RestartCount}}' $victim)"
-    docker compose ps --format 'table {{.Name}}\t{{.Status}}' message-service
+    docker compose ps --format 'table {{.Name}}\t{{.Status}}' message-1 message-2 message-3
     pause
-    step "Agora uma réplica fica fora do ar por mais tempo (docker stop classhub-message-service-2):"
+    step "Agora uma réplica fica fora do ar por mais tempo (docker stop message-2):"
     sleep 5   # deixa o lb voltar a considerar a réplica reiniciada como disponível
-    docker stop classhub-message-service-2 >/dev/null
+    docker stop message-2 >/dev/null
     for i in $(seq 1 4); do
         read -r status ip <<<"$(request_channels)"
         echo "   requisição $i -> HTTP $status atendida por $(name_of_ip "${ip%%:*}")"
     done
-    echo "   Todo o tráfego vai para a réplica viva. Religando a réplica..."
-    docker start classhub-message-service-2 >/dev/null
-    wait_healthy message-service 2
+    echo "   Todo o tráfego vai para as instâncias vivas. Religando message-2..."
+    docker start message-2 >/dev/null
+    wait_healthy "message-1 message-2 message-3" 3
     pause
 }
 
@@ -186,7 +189,7 @@ part4() {
     title "PARTE 4: FAILOVER DO BANCO (PROMOÇÃO DA RÉPLICA)"
     step "Papéis atuais (pg_is_in_recovery: f = primário, t = réplica somente leitura):"
     for c in postgres-primary postgres-replica; do
-        echo "   $c: $(docker exec -e PGPASSWORD=postgres $c psql -h 127.0.0.1 -U postgres -d communication -tAc 'SELECT pg_is_in_recovery();')"
+        echo "   $c: $(docker exec -e PGPASSWORD="$PG_PASS" $c psql -h 127.0.0.1 -U postgres -d communication -tAc 'SELECT pg_is_in_recovery();')"
     done
     pause
     step "Iniciando o monitor de failover em segundo plano..."
@@ -208,7 +211,7 @@ part4() {
     done
     echo "   POST -> HTTP $status"
     step "A mensagem está na antiga réplica, agora primário:"
-    docker exec -e PGPASSWORD=postgres postgres-replica psql -h 127.0.0.1 -U postgres -d communication \
+    docker exec -e PGPASSWORD="$PG_PASS" postgres-replica psql -h 127.0.0.1 -U postgres -d communication \
         -c "SELECT text, created_at FROM messages ORDER BY created_at DESC LIMIT 3;"
     echo -e "${YELLOW}Para voltar ao estado inicial (apaga os dados): docker compose down -v && docker compose up -d${NC}"
 }
@@ -231,18 +234,18 @@ part5() {
     docker compose logs --no-log-prefix --since "$since" notification-service 2>/dev/null | grep -E "tentativa|DLQ"
     pause
     step "Publicando direto na fila um evento com JSON inválido (pela API do RabbitMQ)..."
-    curl -s -u guest:guest -H 'Content-Type: application/json' -X POST "$RABBIT_API/exchanges/%2F/amq.default/publish" \
+    curl -s -u "$RABBIT_USER:$RABBIT_PASS" -H 'Content-Type: application/json' -X POST "$RABBIT_API/exchanges/%2F/amq.default/publish" \
         -d '{"properties":{},"routing_key":"notifications.message-created.v1","payload":"{isto nao e json","payload_encoding":"string"}' >/dev/null
     sleep 2
     docker compose logs --no-log-prefix --since "$since" notification-service 2>/dev/null | grep "JSON inválido"
     step "As duas mensagens estão paradas na DLQ, sem travar a fila principal:"
     docker exec rabbitmq rabbitmqctl list_queues -q name messages | grep -E "^name|notifications\.message-created"
     step "Motivo registrado em cada mensagem da DLQ (cabeçalho x-dead-letter-reason):"
-    curl -s -u guest:guest -H 'Content-Type: application/json' -X POST \
+    curl -s -u "$RABBIT_USER:$RABBIT_PASS" -H 'Content-Type: application/json' -X POST \
         "$RABBIT_API/queues/%2F/notifications.message-created.v1.dlq/get" \
         -d '{"count":10,"ackmode":"ack_requeue_true","encoding":"auto"}' \
         | grep -o '"x-dead-letter-reason":"[^"]*"' | sed 's/^/   /'
-    echo -e "${YELLOW}A DLQ também aparece no painel do RabbitMQ: http://localhost:15672 (guest/guest)${NC}"
+    echo -e "${YELLOW}A DLQ também aparece no painel do RabbitMQ: http://localhost:15672 (usuário e senha de RABBITMQ_USER/RABBITMQ_PASSWORD no .env)${NC}"
     pause
 }
 

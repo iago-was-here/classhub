@@ -13,6 +13,8 @@
 
 export MSYS_NO_PATHCONV=1
 cd "$(dirname "$0")"
+env_from_file() { [ -f .env ] && sed -n "s/^$1=//p" .env | tail -n 1 | tr -d '\r"'"'"; }
+PG_PASS=${POSTGRES_PASSWORD:-$(env_from_file POSTGRES_PASSWORD)}; PG_PASS=${PG_PASS:-postgres}
 GREEN='\033[0;32m'; CYAN='\033[0;36m'; RED='\033[0;31m'; YELLOW='\033[1;33m'; NC='\033[0m'
 AUTO=0; [ "$1" = "--auto" ] && AUTO=1
 DELAY=${DELAY:-3s}
@@ -26,10 +28,10 @@ sql() { # sql <container> <comando> [comando...]  (cada comando em sua própria 
     local container=$1; shift
     local args=()
     for statement in "$@"; do args+=(-c "$statement"); done
-    docker exec -e PGPASSWORD=postgres "$container" psql -h 127.0.0.1 -U postgres -d communication -tAq "${args[@]}"
+    docker exec -e PGPASSWORD="$PG_PASS" "$container" psql -h 127.0.0.1 -U postgres -d communication -tAq "${args[@]}"
 }
 sql_table() {
-    docker exec -e PGPASSWORD=postgres "$1" psql -h 127.0.0.1 -U postgres -d communication -c "$2"
+    docker exec -e PGPASSWORD="$PG_PASS" "$1" psql -h 127.0.0.1 -U postgres -d communication -c "$2"
 }
 
 PRIMARY=postgres-primary
@@ -92,10 +94,11 @@ echo "            mas leituras na réplica podem ver dados antigos por um tempo.
 echo "  Forte:    toda leitura vê a última escrita, mas cada escrita espera a"
 echo "            réplica (mais latência) e as escritas param se a réplica cair."
 echo
-echo "  No ClassHub: o Auth Service lê o login na réplica. Com a replicação"
-echo "  assíncrona, um usuário recém-cadastrado pode, por alguns milissegundos,"
-echo "  ainda não existir na réplica. O cadastro já devolve o token, então o"
-echo "  fluxo normal não depende dessa leitura."
+echo "  No ClassHub: o Message Service lê o histórico de mensagens na réplica."
+echo "  Com a replicação assíncrona, uma mensagem recém-enviada pode demorar"
+echo "  alguns milissegundos para aparecer no histórico, mas ela já chega ao"
+echo "  cliente em tempo real pelo WebSocket. Login, inscrições e escritas"
+echo "  ficam no primário, onde é preciso ler o dado mais recente."
 step "Desfazendo as alterações (atraso e replicação síncrona)..."
 cleanup
 sql_table $PRIMARY "SELECT application_name, sync_state FROM pg_stat_replication;"

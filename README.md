@@ -42,17 +42,17 @@ O sistema é composto pelos seguintes componentes:
 
 ## Canais e Mensagens
 
-As rotas são disponibilizadas pelo Gateway em `http://localhost:8080` e exigem um JWT válido no cabeçalho `Authorization: Bearer <token>`.
+As rotas são disponibilizadas pelo Gateway, acessado pelo Caddy em `https://localhost/api/...` (no servidor, `https://<DOMAIN>/api/...`), e exigem um JWT válido no cabeçalho `Authorization: Bearer <token>`.
 
 * `POST /api/channels` — cria `{ "name": "...", "description": "..." }`; o criador já fica inscrito.
 * `GET /api/channels` — lista canais disponíveis, contagem de membros e `isMember` para o usuário atual.
 * `POST /api/channels/:channelId/subscriptions` — inscreve o usuário no canal.
 * `DELETE /api/channels/:channelId/subscriptions` — remove a inscrição.
 * `POST /api/channels/:channelId/messages` — envia `{ "text": "..." }`; requer inscrição no canal.
-* `GET /api/channels/:channelId/messages?limit=50&before=<ISO-8601>` — consulta o histórico do canal; limite máximo de 100 por página.
+* `GET /api/channels/:channelId/messages?limit=50&before=<ISO-8601>` — consulta o histórico do canal; limite máximo de 100 por página. O histórico é lido na réplica do banco (ver [Consistência na Replicação](#consistência-na-replicação)).
 * `GET /health` — verifica a disponibilidade do PostgreSQL no serviço.
 
-O envio grava a mensagem e um evento na outbox em uma única transação. O evento inclui o `channelId`, é publicado na fila durável `notifications.message-created.v1` e entregue por WebSocket apenas aos membros inscritos e conectados. A conexão usa `ws://localhost:8083/ws?token=<jwt>`; clientes desconectados podem consultar o histórico ao retornar. Mensagens antigas são migradas para o canal `Geral`.
+O envio grava a mensagem e um evento na outbox em uma única transação. O evento inclui o `channelId`, é publicado na fila durável `notifications.message-created.v1` e entregue por WebSocket apenas aos membros inscritos e conectados. O cliente pede um ticket de uso único em `POST /api/ws/ticket` e conecta em `wss://<host>/ws?ticket=<ticket>`; o Gateway valida a origem, consome o ticket e repassa a conexão ao Notification. Clientes desconectados podem consultar o histórico ao retornar. Mensagens antigas são migradas para o canal `Geral`.
 
 O frontend lista todos os canais, inscreve o usuário ao selecionar um canal disponível e cria canais pela mesma API.
 
@@ -64,7 +64,7 @@ docker compose -f docker-compose-dev.yml run --rm --build --no-deps message-serv
 
 ## Notificações em Tempo Real
 
-O serviço consome os eventos `message.created.v1` da fila `notifications.message-created.v1` e os transmite aos clientes conectados por WebSocket. A conexão fica disponível em `ws://localhost:8083/ws?token=<jwt>`; o token é validado pelo Auth Service e as origens permitidas são configuradas em `WS_ALLOWED_ORIGINS`. Como o modelo atual de mensagens não define canais ou destinatários, os eventos são transmitidos a todos os clientes autenticados conectados. Clientes desconectados podem consultar o histórico pela API de mensagens.
+O serviço consome os eventos `message.created.v1` da fila `notifications.message-created.v1` e os transmite aos clientes conectados por WebSocket. O cliente conecta em `wss://<host>/ws?ticket=<ticket>`, passando pelo Gateway, que valida a origem (`WS_ALLOWED_ORIGINS`) e troca o ticket pelo JWT; o Notification valida o token no Auth Service. Cada evento traz o `channelId`, e o serviço consulta os membros do canal (`channel_members`) para entregá-lo **apenas aos membros inscritos e conectados**. Clientes desconectados podem consultar o histórico pela API de mensagens.
 
 ### Convenção de nomes para recursos de mensageria
 
@@ -89,8 +89,8 @@ O `docker-compose.yml` sobe a aplicação preparada para continuar funcionando q
 
 | Falha | Mecanismo | Onde |
 |---|---|---|
-| Uma instância do Message ou do Notification cai | Duas réplicas de cada serviço (`deploy.replicas: 2`) atrás de um balanceador nginx (`lb`), que desvia o tráfego para a réplica viva (`proxy_next_upstream`) | `docker-compose.yml`, `lb/nginx.conf` |
-| Um processo trava ou encerra | `healthcheck` em `/health` e `restart: unless-stopped`; o container `autoheal` reinicia containers marcados como *unhealthy*, já que o Docker sozinho só reinicia containers que encerram | `docker-compose.yml` |
+| Uma instância do Message ou do Notification cai | Três instâncias do Message (`message-1` a `message-3`) e duas réplicas do Notification (`deploy.replicas: 2`) atrás de um balanceador nginx (`lb`), que desvia o tráfego para a instância viva (`proxy_next_upstream`) | `docker-compose.yml`, `lb/nginx.conf` |
+| Um processo trava ou encerra | `healthcheck` em `/health` (Message, Notification, Auth e Gateway) e `restart: unless-stopped`; o container `autoheal` reinicia containers marcados como *unhealthy*, já que o Docker sozinho só reinicia containers que encerram | `docker-compose.yml` |
 | Um consumidor morre no meio do processamento | A fila `notifications.message-created.v1` é durável e o ack só é enviado depois do processamento; o RabbitMQ reentrega mensagens sem ack a outra réplica | `services/notificaton-service/src/rabbit-consumer.js` |
 | Um evento falha sempre (mensagem "envenenada") | O consumidor tenta 3 vezes, republicando com o cabeçalho `x-attempts`, e depois move o evento para a fila de mensagens mortas `notifications.message-created.v1.dlq` com o motivo em `x-dead-letter-reason`. Eventos com JSON inválido vão direto para a DLQ. Assim, um evento ruim não trava a fila principal | `services/notificaton-service/src/rabbit-consumer.js` |
 | O banco primário cai | `scripts/db-failover.sh` detecta a queda, isola o primário antigo, promove a réplica (`pg_promote`) e move para ela o apelido de rede `db-primary`, usado por todos os serviços | `scripts/db-failover.sh` |
@@ -109,8 +109,8 @@ Com a stack no ar (`docker compose up -d --build`), rode no Git Bash ou em um te
 ./demo-tolerancia-falhas.sh --auto   # sem pausas
 ```
 
-1. **Réplicas e balanceamento:** mostra o estado dos healthchecks e requisições alternando entre `classhub-message-service-1` e `-2` (cabeçalho `X-Upstream-Instance`).
-2. **Queda de instância:** mata o processo de uma réplica com `kill -9`. As requisições continuam com HTTP 200 e o Docker reinicia o container (`RestartCount` aumenta). Depois, para uma réplica com `docker stop` e mostra todo o tráfego indo para a outra.
+1. **Réplicas e balanceamento:** mostra o estado dos healthchecks e requisições alternando entre `message-1`, `message-2` e `message-3` (cabeçalho `X-Upstream-Instance`).
+2. **Queda de instância:** mata o processo de `message-1` com `kill -9`. As requisições continuam com HTTP 200 e o Docker reinicia o container (`RestartCount` aumenta). Depois, para `message-2` com `docker stop` e mostra o tráfego indo para as instâncias vivas.
 3. **Reentrega do RabbitMQ:** reinicia o Notification com 10 s de atraso antes do ack (`NOTIFICATION_PROCESSING_DELAY_MS`), envia uma mensagem, mata a réplica que a recebeu e mostra a outra réplica recebendo o mesmo evento marcado como `(REENTREGA)`.
 4. **Failover do banco:** inicia o monitor, para o `postgres-primary`, mostra a promoção da réplica e uma nova mensagem gravada nela. Essa parte deixa o banco no estado pós-failover, por isso o script a executa por último.
 5. **DLQ:** envia uma mensagem com `#falha-simulada` (o consumidor está configurado para falhar nela, via `NOTIFICATION_FAIL_ON_TEXT`) e publica um evento com JSON inválido. Mostra as 3 tentativas, as duas mensagens paradas na DLQ e o motivo registrado em cada uma. Para esvaziar a DLQ: `docker exec rabbitmq rabbitmqctl purge_queue notifications.message-created.v1.dlq`.
@@ -126,7 +126,16 @@ O script `./demo-consistencia.sh` compara esse modelo com a **consistência fort
 3. **Forte:** ativa a replicação síncrona (`synchronous_standby_names = '*'`) e escreve com `synchronous_commit = remote_apply`. O COMMIT só retorna depois que a réplica aplica a escrita, cerca de 3 s depois, e a leitura imediata na réplica sempre encontra o dado.
 4. Desfaz as duas configurações ao terminar, inclusive se for interrompido.
 
-O custo da consistência forte é a latência de cada escrita e a disponibilidade: se a única réplica síncrona cair, as escritas param. Por isso o ClassHub usa a replicação assíncrona. O Auth Service lê o login na réplica, mas o cadastro já devolve o token, então o fluxo normal não depende de ler um dado recém-escrito.
+O custo da consistência forte é a latência de cada escrita e a disponibilidade: se a única réplica síncrona cair, as escritas param. Por isso o ClassHub usa a replicação assíncrona.
+
+### Onde a aplicação lê da réplica
+
+O Message Service lê o **histórico de mensagens** (`GET /api/channels/:channelId/messages`) na `postgres-replica`, com um pool de conexões separado (`DB_READ_HOST`). Todo o resto (escritas, canais, inscrições, outbox e eleição) continua no primário. A escolha segue o perfil de cada leitura:
+
+* **Histórico na réplica (consistência eventual):** é a leitura mais frequente e pode atrasar alguns milissegundos sem prejuízo, porque as mensagens novas chegam ao cliente em tempo real pelo WebSocket. Uma mensagem recém-enviada pode demorar um instante para aparecer numa consulta ao histórico, mas nunca se perde.
+* **Verificação de inscrição no primário (consistência forte):** a checagem de que o usuário é membro do canal é feita no primário, para que alguém que acabou de se inscrever consiga ler o histórico na hora e alguém que saiu perca o acesso imediatamente.
+* **Login no primário:** o Auth Service autentica no primário, porque logo após o cadastro, a troca de senha ou a mudança de papel o usuário precisa ver o dado mais recente (*read-your-writes*).
+* **Falha da réplica:** se a consulta na réplica falhar, o serviço registra um aviso e repete a leitura no primário. Assim a réplica aumenta a capacidade de leitura sem virar um ponto único de falha. Depois de um failover (`scripts/db-failover.sh`), a réplica promovida passa a responder pelos dois papéis.
 
 ## Eleição de Líder (Algoritmo Bully) e Outbox
 
@@ -175,24 +184,43 @@ O estado dos healthchecks aparece em `docker compose ps`, e as filas (incluindo 
 
 A aplicação roda em uma instância EC2 com Amazon Linux 2023, usando o mesmo `docker-compose.yml`.
 
-1. No security group, libere as portas 3000 (frontend), 8080 (gateway) e 8083 (WebSocket). Libere a porta 22 apenas para o seu IP.
+1. No security group, libere apenas as portas 80 e 443 (Caddy) e a porta 22 só para o seu IP. Os demais serviços ficam na rede interna do Docker (`expose`) ou ligados a `127.0.0.1`.
 2. Na instância, instale o Docker com os plugins Compose e Buildx. Em instâncias de 1 GB, crie um swap de 2 GB, porque a stack tem 12 containers.
-3. Copie o projeto sem `node_modules` e crie um `.env` com `WS_ALLOWED_ORIGINS=http://<IP-PUBLICO>:3000`.
+3. Copie o projeto sem `node_modules` e crie o `.env` a partir do `.env.example` (`JWT_SECRET`, `ADMIN_SECRET`, `DOMAIN`, `WS_ALLOWED_ORIGINS=https://<DOMAIN>` e as senhas do PostgreSQL e do RabbitMQ).
 4. Rode `COMPOSE_PARALLEL_LIMIT=1 docker compose up -d --build`. Os builds sequenciais economizam memória.
 
-O frontend monta as URLs do gateway e do WebSocket a partir do host da página (`frontend/js/config.js`). Por isso, o mesmo código funciona em `localhost` e no IP público.
+O frontend monta as URLs da API e do WebSocket a partir do host da página (`frontend/js/config.js`). Por isso, o mesmo código funciona em `https://localhost` e no domínio público.
 
 ### HTTPS com domínio gratuito
 
-A aplicação está em **https://classhub.duckdns.org**. O subdomínio gratuito vem do DuckDNS e aponta para o IP da instância. O serviço `caddy` (perfil `https` do compose, configurado em `proxy/Caddyfile`) obtém e renova sozinho um certificado do Let's Encrypt e redireciona HTTP para HTTPS. Ele também roteia `/api/*` para o gateway, `/ws` para o balanceador do Notification (WSS) e o resto para o frontend. No servidor, o `.env` contém:
+A aplicação está em **https://classhub.duckdns.org**. O subdomínio gratuito vem do DuckDNS e aponta para o IP da instância. O serviço `caddy` (configurado em `proxy/Caddyfile`) é o único ponto de entrada externo. Ele obtém e renova sozinho um certificado do Let's Encrypt e redireciona HTTP para HTTPS. Também roteia `/api/*` e `/ws` (WSS) para o Gateway, `/monitor` para o Dozzle e o resto para o frontend. No servidor, o `.env` contém:
 
 ```sh
 DOMAIN=classhub.duckdns.org
 WS_ALLOWED_ORIGINS=https://classhub.duckdns.org
-COMPOSE_PROFILES=https
 ```
 
-Localmente o perfil não é ativado e nada muda.
+Localmente, com `DOMAIN=localhost`, o Caddy usa um certificado autoassinado e a aplicação fica em `https://localhost`.
+
+## Nomeação
+
+O ClassHub usa três tipos de nomes, cada um resolvido de um jeito:
+
+* **Identificadores de entidades (nomes puros):** usuários, canais, mensagens e eventos da outbox recebem um **UUID** (`gen_random_uuid()` no PostgreSQL ou `crypto.randomUUID()` no Node). Como o UUID é gerado de forma independente em qualquer nó, não precisa de um contador central nem de coordenação entre as instâncias do Message Service, e o mesmo `eventId` permite descartar entregas repetidas no Notification.
+* **Nomes de eventos e filas (nomes estruturados):** os eventos seguem `<domínio>.<ação>.v<versão>` (ex.: `message.created.v1`), e as filas seguem `<consumidor>.<evento-em-kebab-case>.v<versão>` (ex.: `notifications.message-created.v1` e a DLQ `notifications.message-created.v1.dlq`). O nome já diz quem produz, o que aconteceu e qual contrato vale (ver [Convenção de nomes](#convenção-de-nomes-para-recursos-de-mensageria)).
+* **Nomes de serviços (resolução por DNS):** os serviços se encontram pelo nome do container (`auth-service`, `gateway`, `lb`, `rabbitmq`, `message-1`...), resolvido pelo DNS interno do Docker (`127.0.0.11`). Para os serviços com réplicas, o nome `notification-service` devolve o IP de todas elas, e o nginx (`lb`) refaz a resolução a cada 5 s para acompanhar réplicas que caem ou voltam.
+* **Apelido `db-primary`:** as aplicações não apontam para um container de banco específico, e sim para o apelido de rede `db-primary`. No failover, `scripts/db-failover.sh` move esse apelido para a réplica promovida. O nome continua o mesmo e passa a resolver para outro nó, funcionando como um IP virtual.
+
+## Por que microsserviços
+
+O enunciado pede comunicação síncrona e assíncrona, replicação, tolerância a falhas e escalabilidade, e o estilo de microsserviços deixa cada um desses pontos visível e testável isoladamente:
+
+* **Escalar e replicar só o que precisa:** o Message Service roda com três instâncias e o Notification com duas, enquanto o Auth roda com uma. Num monólito, seria preciso replicar tudo junto.
+* **Isolamento de falhas:** se o Notification cair, o envio de mensagens continua, porque os eventos ficam na outbox e na fila durável do RabbitMQ até ele voltar.
+* **Comunicação adequada a cada caso:** REST síncrono onde o cliente precisa da resposta (login, envio, histórico) e mensageria assíncrona onde não precisa (notificações), com o API Gateway como ponto único de entrada.
+* **Divisão do trabalho na equipe:** cada integrante pôde desenvolver e testar um serviço com contrato próprio (API REST ou evento versionado).
+
+O custo é a complexidade operacional: mais containers, consistência eventual entre serviços, necessidade de outbox, healthchecks e monitoramento. Para um projeto desse porte um monólito seria mais simples, mas não exercitaria os conceitos da disciplina.
 
 ## Conceitos de Sistemas Distribuídos Aplicados
 
@@ -201,10 +229,10 @@ Localmente o perfil não é ativado e nada muda.
 * Comunicação assíncrona utilizando RabbitMQ
 * Containerização com Docker
 * API Gateway
-* Identificadores Globais (UUID)
+* Nomeação: identificadores globais (UUID), nomes versionados de eventos e filas, DNS do Docker e apelido `db-primary`
 * Autenticação Stateless com JWT
 * Tolerância a falhas: réplicas com balanceamento de carga, healthchecks, reinício automático, reentrega de mensagens, fila de mensagens mortas (DLQ) e failover do banco
-* Consistência eventual x forte na replicação do banco
+* Consistência eventual x forte na replicação do banco, com leitura do histórico na réplica
 * Monitoramento dos containers
 * Escalabilidade horizontal dos serviços
 

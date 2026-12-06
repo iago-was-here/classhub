@@ -29,10 +29,28 @@ const pool = new Pool({
     max: Number(process.env.DB_POOL_MAX || 10),
     connectionTimeoutMillis: 5000
 });
+// Pool de leitura na réplica, usado só para o histórico de mensagens.
+// Sem DB_READ_HOST, todas as leituras ficam no primário.
+const readPool = process.env.DB_READ_HOST
+    ? new Pool({
+        host: process.env.DB_READ_HOST,
+        port: Number(process.env.DB_READ_PORT || process.env.DB_PORT || 5432),
+        database: process.env.DB_NAME || 'communication',
+        user: process.env.DB_USER || 'postgres',
+        password: process.env.DB_PASSWORD || 'postgres',
+        max: Number(process.env.DB_POOL_MAX || 10),
+        connectionTimeoutMillis: 2000
+    })
+    : pool;
 // Conexões ociosas derrubadas pelo banco (ex.: failover) não devem encerrar o processo.
 pool.on('error', (error) => {
     console.error('[Message Service] Conexão com o banco perdida:', error.message);
 });
+if (readPool !== pool) {
+    readPool.on('error', (error) => {
+        console.error('[Message Service] Conexão com a réplica perdida:', error.message);
+    });
+}
 
 async function start() {
     const migrationsPath = path.join(__dirname, 'migrations');
@@ -63,7 +81,7 @@ async function start() {
         authClient: createAuthClient({
             url: process.env.AUTH_URL || 'http://localhost:8081/api/auth/validate'
         }),
-        messageStore: createMessageStore(pool),
+        messageStore: createMessageStore(pool, { readPool }),
         instanceId: INSTANCE_ID,
         lamportClock,
         peerNotifier,
@@ -84,6 +102,7 @@ async function start() {
         await stopPublisher();
         server.close();
         await pool.end();
+        if (readPool !== pool) await readPool.end();
     }
 
     process.once('SIGINT', shutdown);

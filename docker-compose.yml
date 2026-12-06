@@ -7,6 +7,10 @@
 # - as aplicações acessam o banco pelo nome "db-primary", um apelido de rede que
 #   o script scripts/db-failover.sh move para a réplica quando ela é promovida.
 #
+# Credenciais: as senhas do PostgreSQL e do RabbitMQ vêm do .env (ver
+# .env.example). Os valores padrão são os antigos, para não quebrar bancos já
+# criados: o PostgreSQL só aplica a senha na primeira inicialização do volume.
+#
 # Exposição de portas: só o Caddy (80/443) fica acessível de fora. Os demais
 # serviços usam "expose" (rede interna) ou portas ligadas a 127.0.0.1.
 
@@ -15,12 +19,26 @@ x-db-env: &db-env
   DB_PORT: 5432
   DB_NAME: communication
   DB_USER: postgres
-  DB_PASSWORD: postgres
+  DB_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
 
-x-message-env: &message-env
-  <<: *db-env
+x-rabbit-env: &rabbit-env
   RABBITMQ_HOST: rabbitmq
   RABBITMQ_PORT: 5672
+  RABBITMQ_USER: ${RABBITMQ_USER:-guest}
+  RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:-guest}
+
+x-postgres-env: &postgres-env
+  POSTGRESQL_REPLICATION_USER: repl_user
+  POSTGRESQL_REPLICATION_PASSWORD: ${POSTGRES_REPLICATION_PASSWORD:-repl_password}
+  POSTGRESQL_USERNAME: postgres
+  POSTGRESQL_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+  POSTGRESQL_POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+  POSTGRESQL_DATABASE: communication
+
+x-message-env: &message-env
+  <<: [*db-env, *rabbit-env]
+  # Histórico de mensagens lido na réplica (consistência eventual; ver README).
+  DB_READ_HOST: postgres-replica
   AUTH_URL: http://auth-service:8081/api/auth/validate
   ELECTION_HEARTBEAT_INTERVAL_MS: ${ELECTION_HEARTBEAT_INTERVAL_MS:-1000}
   ELECTION_TIMEOUT_MS: ${ELECTION_TIMEOUT_MS:-3000}
@@ -72,6 +90,8 @@ services:
       context: ./gateway
     container_name: gateway
     restart: unless-stopped
+    labels:
+      autoheal: "true"
     expose:
       - "8080"
     volumes:
@@ -86,12 +106,20 @@ services:
     depends_on:
       - auth-service
       - lb
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8080/health').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 5s
+      timeout: 3s
+      retries: 3
+      start_period: 15s
 
   auth-service:
     build:
       context: ./services/auth-service
     container_name: auth-service
     restart: unless-stopped
+    labels:
+      autoheal: "true"
     expose:
       - "8081"
     volumes:
@@ -100,15 +128,18 @@ services:
     environment:
       <<: *db-env
       DB_PRIMARY_HOST: db-primary
-      DB_REPLICA_HOST: postgres-replica
       JWT_SECRET: ${JWT_SECRET:?Defina JWT_SECRET no arquivo .env}
       ADMIN_SECRET: ${ADMIN_SECRET:-}
       BCRYPT_ROUNDS: ${BCRYPT_ROUNDS:-12}
     depends_on:
       postgres-primary:
         condition: service_healthy
-      postgres-replica:
-        condition: service_started
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8081/health').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 5s
+      timeout: 3s
+      retries: 3
+      start_period: 15s
 
   message-1:
     <<: *message-service
@@ -154,9 +185,7 @@ services:
       - ./services/notificaton-service:/app
       - /app/node_modules
     environment:
-      <<: *db-env
-      RABBITMQ_HOST: rabbitmq
-      RABBITMQ_PORT: 5672
+      <<: [*db-env, *rabbit-env]
       AUTH_URL: http://auth-service:8081/api/auth/validate
       # No servidor, defina no .env: WS_ALLOWED_ORIGINS=https://<DOMAIN>
       WS_ALLOWED_ORIGINS: ${WS_ALLOWED_ORIGINS:-https://localhost,http://localhost:3000,http://127.0.0.1:3000}
@@ -255,13 +284,8 @@ services:
         aliases:
           - db-primary
     environment:
+      <<: *postgres-env
       POSTGRESQL_REPLICATION_MODE: master
-      POSTGRESQL_REPLICATION_USER: repl_user
-      POSTGRESQL_REPLICATION_PASSWORD: repl_password
-      POSTGRESQL_USERNAME: postgres
-      POSTGRESQL_PASSWORD: postgres
-      POSTGRESQL_POSTGRES_PASSWORD: postgres
-      POSTGRESQL_DATABASE: communication
     volumes:
       - postgres_primary_data:/bitnami/postgresql
       - ./database/init.sql:/docker-entrypoint-initdb.d/init.sql
@@ -281,15 +305,10 @@ services:
       postgres-primary:
         condition: service_healthy
     environment:
+      <<: *postgres-env
       POSTGRESQL_REPLICATION_MODE: slave
-      POSTGRESQL_REPLICATION_USER: repl_user
-      POSTGRESQL_REPLICATION_PASSWORD: repl_password
       POSTGRESQL_MASTER_HOST: postgres-primary
       POSTGRESQL_MASTER_PORT_NUMBER: 5432
-      POSTGRESQL_USERNAME: postgres
-      POSTGRESQL_PASSWORD: postgres
-      POSTGRESQL_POSTGRES_PASSWORD: postgres
-      POSTGRESQL_DATABASE: communication
     volumes:
       - postgres_replica_data:/bitnami/postgresql
     healthcheck:
@@ -306,8 +325,8 @@ services:
       - "127.0.0.1:5672:5672"
       - "127.0.0.1:15672:15672"
     environment:
-      RABBITMQ_DEFAULT_USER: guest
-      RABBITMQ_DEFAULT_PASS: guest
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-guest}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:-guest}
     healthcheck:
       test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
       interval: 10s

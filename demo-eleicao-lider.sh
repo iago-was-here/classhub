@@ -11,6 +11,7 @@ GREEN='\033[0;32m'; CYAN='\033[0;36m'; RED='\033[0;31m'; YELLOW='\033[1;33m'; NC
 # O gateway (porta 8080) não é mais exposto: tudo passa pelo Caddy em https://$DOMAIN.
 # DOMAIN e ADMIN_SECRET vêm do ambiente ou do .env (lido sem "source", pois hashes bcrypt contêm '$').
 env_from_file() { [ -f .env ] && sed -n "s/^$1=//p" .env | tail -n 1 | tr -d '\r"'"'"; }
+PG_PASS=${POSTGRES_PASSWORD:-$(env_from_file POSTGRES_PASSWORD)}; PG_PASS=${PG_PASS:-postgres}
 DOMAIN=${DOMAIN:-$(env_from_file DOMAIN)}; DOMAIN=${DOMAIN:-localhost}
 ADMIN_SECRET=${ADMIN_SECRET:-$(env_from_file ADMIN_SECRET)}
 GATEWAY=${GATEWAY:-https://$DOMAIN}
@@ -183,7 +184,7 @@ step "Logs do outbox após a eleição (apenas $NEW_LEADER publica):"
 docker compose logs --no-log-prefix --since "$after_failover" "${NODES[@]}" 2>/dev/null | grep -E "\[Outbox " || true
 
 step "Estado da tabela message_outbox para o canal de teste (1 publicação por mensagem, sem duplicidade):"
-docker exec -e PGPASSWORD=postgres postgres-primary psql -h 127.0.0.1 -U postgres -d communication \
+docker exec -e PGPASSWORD="$PG_PASS" postgres-primary psql -h 127.0.0.1 -U postgres -d communication \
     -c "SELECT o.id AS event_id, m.text, m.instance_id, m.lamport_timestamp, o.attempts, o.published_at IS NOT NULL AS published
         FROM message_outbox o
         JOIN messages m ON m.id = o.message_id
