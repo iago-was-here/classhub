@@ -172,12 +172,14 @@ pause
 title "4) CONTINUIDADE DO OUTBOX SEM DUPLICIDADE"
 after_failover=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 step "Enviando duas novas mensagens com $LEADER fora do ar..."
-curl -s "${CURL_TLS[@]}" -o /dev/null -w '   Mensagem 2 -> HTTP %{http_code}\n' -X POST "$GATEWAY/api/channels/$CHANNEL/messages" \
-    -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
-    -d '{"text":"Mensagem 2 apos failover"}'
-curl -s "${CURL_TLS[@]}" -o /dev/null -w '   Mensagem 3 -> HTTP %{http_code}\n' -X POST "$GATEWAY/api/channels/$CHANNEL/messages" \
-    -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
-    -d '{"text":"Mensagem 3 apos failover"}'
+FALHAS=0
+for n in 2 3; do
+    code=$(curl -s "${CURL_TLS[@]}" -o /dev/null -w '%{http_code}' -X POST "$GATEWAY/api/channels/$CHANNEL/messages" \
+        -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+        -d "{\"text\":\"Mensagem $n apos failover\"}")
+    echo "   Mensagem $n -> HTTP $code"
+    [ "$code" = "201" ] || { warn "   Mensagem $n não foi gravada (esperado 201)"; FALHAS=1; }
+done
 
 sleep 2
 step "Logs do outbox após a eleição (apenas $NEW_LEADER publica):"
@@ -205,3 +207,4 @@ step "Logs de reeleição (nó de maior ID reassume e $NEW_LEADER pausa o outbox
 docker compose logs --no-log-prefix --since "$rejoin_since" "${NODES[@]}" 2>/dev/null | grep -E "\[Bully |\[Outbox " || true
 
 title "FIM DA DEMONSTRAÇÃO"
+exit $FALHAS
