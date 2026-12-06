@@ -5,9 +5,23 @@ const {
     parseCredentials,
     parseRegistration,
     parseRoleChange,
+    parseUserListQuery,
     parseRecoveryRequest,
     parsePasswordReset
 } = require('../src/domain/validation');
+
+test('user list filters are trimmed, validated and the page size is clamped', () => {
+    assert.deepEqual(parseUserListQuery(), { search: null, role: null, limit: 20, offset: 0 });
+    assert.deepEqual(
+        parseUserListQuery({ search: ' ana ', role: 'Professor', limit: '0', offset: '40' }),
+        { search: 'ana', role: 'professor', limit: 1, offset: 40 }
+    );
+    assert.equal(parseUserListQuery({ limit: '999' }).limit, 100);
+    assert.throws(() => parseUserListQuery({ role: 'root' }), ValidationError);
+    assert.throws(() => parseUserListQuery({ offset: '-1' }), ValidationError);
+    assert.throws(() => parseUserListQuery({ limit: 'abc' }), ValidationError);
+    assert.throws(() => parseUserListQuery({ search: 'x'.repeat(101) }), ValidationError);
+});
 
 test('normalizes registration input and enforces the minimum password length', () => {
     assert.deepEqual(

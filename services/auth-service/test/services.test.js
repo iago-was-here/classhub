@@ -1,7 +1,7 @@
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
 const { test } = require('node:test');
-const { UnauthorizedError, NotFoundError } = require('../src/domain/errors');
+const { ConflictError, UnauthorizedError, NotFoundError } = require('../src/domain/errors');
 const { createPasswordHasher } = require('../src/security/password-hasher');
 const { createTokenService } = require('../src/security/token-service');
 const { createAuthService } = require('../src/services/auth-service');
@@ -83,6 +83,39 @@ test('password reset stores only the token hash and fails for an unknown or used
         service.resetPassword({ email: 'ana@x.com', token: 'errado', newPassword: 'novasenha1' }),
         UnauthorizedError
     );
+});
+
+test('listing users exposes only public fields and the creation date', async () => {
+    const service = createUserRoleService({
+        users: {
+            async listUsers(filters) {
+                assert.deepEqual(filters, { search: 'ana', role: null, limit: 20, offset: 0 });
+                return {
+                    users: [{ id: 'u1', name: 'Ana', username: 'ana', email: 'a@x.com', role: 'aluno', password_hash: 'h', created_at: 'd' }],
+                    total: 1
+                };
+            }
+        }
+    });
+    assert.deepEqual(await service.listUsers({ search: 'ana', role: null, limit: 20, offset: 0 }), {
+        users: [{ id: 'u1', name: 'Ana', username: 'ana', email: 'a@x.com', role: 'aluno', createdAt: 'd' }],
+        total: 1
+    });
+});
+
+test('an admin actor cannot demote themselves, but can change others', async () => {
+    const updates = [];
+    const service = createUserRoleService({
+        users: { async updateRole(username, role) { updates.push([username, role]); return { id: 'x', username, role }; } }
+    });
+    const actor = { id: 'u9', username: 'adm' };
+
+    await assert.rejects(service.changeRole({ username: 'adm', role: 'professor', actor }), ConflictError);
+    assert.equal(updates.length, 0);
+    await service.changeRole({ username: 'adm', role: 'admin', actor });
+    await service.changeRole({ username: 'ana', role: 'professor', actor });
+    await service.changeRole({ username: 'adm', role: 'aluno' });
+    assert.deepEqual(updates, [['adm', 'admin'], ['ana', 'professor'], ['adm', 'aluno']]);
 });
 
 test('changing the role of an unknown user is a 404', async () => {

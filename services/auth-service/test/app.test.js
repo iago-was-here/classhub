@@ -10,6 +10,7 @@ const passwordHasher = createPasswordHasher({ rounds: 4 });
 let server;
 let baseUrl;
 let databaseUp = true;
+let listedWith;
 const users = new Map();
 
 before(async () => {
@@ -28,6 +29,11 @@ before(async () => {
             async create(input) {
                 if (users.has(input.username)) throw new ConflictError('Email ou nome de usuário já cadastrado');
                 return { id: 'u2', name: input.name, username: input.username, email: input.email, role: 'aluno' };
+            },
+            async listUsers(filters) {
+                listedWith = filters;
+                const rows = [...users.values()].map((user) => ({ ...user, created_at: '2026-12-01T00:00:00.000Z' }));
+                return { users: rows, total: rows.length };
             },
             async updateRole(username, role) {
                 const user = users.get(username);
@@ -103,6 +109,45 @@ test('role change requires x-admin-key or an admin JWT', async () => {
     const adminToken = tokenService.sign({ id: 'u9', email: 'adm@x.com', username: 'adm', role: 'admin' });
     const withJwt = await post('/api/auth/users/zzz/role', { role: 'admin' }, { authorization: `Bearer ${adminToken}` }, 'PATCH');
     assert.equal(withJwt.status, 404);
+});
+
+test('only admins list users, with filters and without password hashes', async () => {
+    const studentToken = tokenService.sign({ id: 'u1', email: 'ana@x.com', username: 'ana', role: 'aluno' });
+    assert.equal((await fetch(`${baseUrl}/api/auth/users`)).status, 403);
+    assert.equal((await fetch(`${baseUrl}/api/auth/users`, { headers: { authorization: `Bearer ${studentToken}` } })).status, 403);
+
+    const withKey = await fetch(`${baseUrl}/api/auth/users`, { headers: { 'x-admin-key': 'admin-key' } });
+    assert.equal(withKey.status, 200);
+    const body = await withKey.json();
+    assert.equal(body.total, 1);
+    assert.deepEqual(Object.keys(body.users[0]).sort(), ['createdAt', 'email', 'id', 'name', 'role', 'username']);
+    assert.deepEqual(listedWith, { search: null, role: null, limit: 20, offset: 0 });
+
+    const adminToken = tokenService.sign({ id: 'u9', email: 'adm@x.com', username: 'adm', role: 'admin' });
+    const filtered = await fetch(`${baseUrl}/api/auth/users?search=%20an%20&role=ALUNO&limit=500&offset=20`, {
+        headers: { authorization: `Bearer ${adminToken}` }
+    });
+    assert.equal(filtered.status, 200);
+    assert.deepEqual(listedWith, { search: 'an', role: 'aluno', limit: 100, offset: 20 });
+
+    const invalid = await fetch(`${baseUrl}/api/auth/users?role=root`, { headers: { authorization: `Bearer ${adminToken}` } });
+    assert.equal(invalid.status, 400);
+});
+
+test('an admin cannot remove their own admin role', async () => {
+    users.set('adm', { id: 'u9', name: 'Adm', username: 'adm', email: 'adm@x.com', role: 'admin', password_hash: 'x' });
+    const adminToken = tokenService.sign({ id: 'u9', email: 'adm@x.com', username: 'adm', role: 'admin' });
+    const headers = { authorization: `Bearer ${adminToken}` };
+
+    const selfDemotion = await post('/api/auth/users/adm/role', { role: 'aluno' }, headers, 'PATCH');
+    assert.equal(selfDemotion.status, 409);
+    assert.equal((await selfDemotion.json()).error, 'Você não pode remover o seu próprio papel de administrador');
+
+    assert.equal((await post('/api/auth/users/adm/role', { role: 'admin' }, headers, 'PATCH')).status, 200);
+    assert.equal((await post('/api/auth/users/ana/role', { role: 'professor' }, headers, 'PATCH')).status, 200);
+    const viaKey = await post('/api/auth/users/adm/role', { role: 'aluno' }, { 'x-admin-key': 'admin-key' }, 'PATCH');
+    assert.equal(viaKey.status, 200);
+    users.delete('adm');
 });
 
 test('reset with an unknown token is 401', async () => {
