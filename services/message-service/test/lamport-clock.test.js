@@ -1,7 +1,8 @@
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
 const { createApp } = require('../src/app');
-const { LamportClock, createPeerNotifier, parseLamportTimestamp } = require('../src/lamport-clock');
+const { LamportClock, parseLamportTimestamp } = require('../src/distributed/lamport-clock');
+const { createPeerNotifier } = require('../src/distributed/peer-notifier');
 
 const CHANNEL_ID = '123e4567-e89b-42d3-a456-426614174000';
 const silentLog = { log: () => {}, warn: () => {}, error: () => {} };

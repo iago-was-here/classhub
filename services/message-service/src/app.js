@@ -1,7 +1,8 @@
 const os = require('node:os');
 const cors = require('cors');
 const express = require('express');
-const { LamportClock, createPeerNotifier, parseLamportTimestamp } = require('./lamport-clock');
+const { LamportClock, parseLamportTimestamp } = require('./distributed/lamport-clock');
+const { createPeerNotifier } = require('./distributed/peer-notifier');
 const { ChannelNotFoundError, NotChannelMemberError } = require('./message-store');
 
 const MAX_MESSAGE_LENGTH = 5000;

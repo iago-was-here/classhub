@@ -5,7 +5,8 @@ const { Pool } = require('pg');
 const { createApp } = require('./src/app');
 const { createAuthClient } = require('./src/clients/auth-client');
 const { createBullyCoordinator, parseNodeId, parsePeerNodes } = require('./src/distributed/bully-election');
-const { LamportClock, createPeerNotifier } = require('./src/lamport-clock');
+const { LamportClock } = require('./src/distributed/lamport-clock');
+const { createPeerNotifier } = require('./src/distributed/peer-notifier');
 const { createMessageStore } = require('./src/message-store');
 const { startOutboxPublisher } = require('./src/outbox-publisher');
 
