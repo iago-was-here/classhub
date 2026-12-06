@@ -30,7 +30,9 @@ before(async () => {
                 return [{ id: CHANNEL_ID, name: 'Sistemas Distribuídos', isMember: false }];
             },
             async subscribe() { return true; },
-            async unsubscribe() { return true; },
+            async unsubscribe({ userId }) {
+                return { createdBy: 'user-123', removed: userId !== 'user-123' };
+            },
             async create(input) {
                 if (input.authorId === 'other-user') throw new NotChannelMemberError();
                 created = input;
@@ -129,6 +131,27 @@ test('creates discoverable channels and supports idempotent subscriptions', asyn
     });
     assert.equal(subscribed.status, 201);
     assert.deepEqual(await subscribed.json(), { success: true, subscribed: true });
+});
+
+test('lets members leave a channel but not its creator', async () => {
+    const leave = (token, channelId = CHANNEL_ID) => fetch(`${baseUrl}/api/channels/${channelId}/subscriptions`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${token}` }
+    });
+
+    const left = await leave('student-token');
+    assert.equal(left.status, 200);
+    assert.deepEqual(await left.json(), { success: true, subscribed: false });
+
+    const creator = await leave('valid-token');
+    assert.equal(creator.status, 409);
+    assert.deepEqual(await creator.json(), {
+        success: false,
+        error: 'O criador do canal não pode sair dele'
+    });
+
+    const invalidId = await leave('student-token', 'not-a-uuid');
+    assert.equal(invalidId.status, 400);
 });
 
 test('forbids students from creating channels', async () => {
