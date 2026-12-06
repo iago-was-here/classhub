@@ -4,6 +4,7 @@ const { createApp } = require('../src/http/app');
 const { NotChannelMemberError } = require('../src/domain/errors');
 const CHANNEL_ID = '123e4567-e89b-42d3-a456-426614174000';
 const INVITE_CODE = 'ABCD2345';
+const ATTACHMENT_ID = '223e4567-e89b-42d3-a456-426614174000';
 const channelAccess = { id: CHANNEL_ID, name: 'Sistemas Distribuídos', createdBy: 'user-123', inviteCode: INVITE_CODE, isMember: false };
 
 let server;
@@ -45,7 +46,20 @@ before(async () => {
             async create(input) {
                 if (input.authorId === 'other-user') throw new NotChannelMemberError();
                 created = input;
-                return { id: 'message-123', ...input, createdAt: '2026-01-01T00:00:00.000Z' };
+                const { attachment, ...message } = input;
+                return {
+                    id: 'message-123',
+                    ...message,
+                    attachment: attachment
+                        ? { id: ATTACHMENT_ID, filename: attachment.filename, mimeType: attachment.mimeType, size: attachment.size }
+                        : null,
+                    createdAt: '2026-01-01T00:00:00.000Z'
+                };
+            },
+            async findAttachment({ attachmentId, userId }) {
+                if (userId === 'other-user') throw new NotChannelMemberError();
+                if (attachmentId !== ATTACHMENT_ID) return null;
+                return { id: ATTACHMENT_ID, filename: 'Relatório final.pdf', mimeType: 'application/pdf', size: 4, data: Buffer.from('%PDF') };
             },
             async list(input) {
                 listed = input;
@@ -172,6 +186,51 @@ test('creates discoverable channels and supports idempotent subscriptions', asyn
     });
     assert.equal(subscribed.status, 201);
     assert.deepEqual(await subscribed.json(), { success: true, subscribed: true });
+});
+
+test('uploads a channel attachment as a message', async () => {
+    const upload = (query, body, token = 'valid-token') => fetch(`${baseUrl}/api/channels/${CHANNEL_ID}/attachments?${query}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/octet-stream', Authorization: `Bearer ${token}` },
+        body
+    });
+
+    const response = await upload('filename=notas.txt&caption=%20Lista%201%20', Buffer.from('olá turma'));
+    assert.equal(response.status, 201);
+    assert.equal(response.headers.get('x-instance-id'), 'message-1');
+    const { message } = await response.json();
+    assert.equal(message.text, 'Lista 1');
+    assert.deepEqual(message.attachment, { id: ATTACHMENT_ID, filename: 'notas.txt', mimeType: 'text/plain', size: 10 });
+    assert.equal(created.attachment.data.toString(), 'olá turma');
+    assert.equal(created.attachment.sha256.length, 64);
+    assert.equal(created.kind, 'message');
+
+    assert.equal((await upload('filename=virus.exe', Buffer.from('MZ'))).status, 415);
+    assert.equal((await upload('', Buffer.from('x'))).status, 400);
+    assert.equal((await upload('filename=vazio.txt', Buffer.alloc(0))).status, 400);
+    assert.equal((await upload('filename=grande.pdf', Buffer.alloc(5 * 1024 * 1024 + 1))).status, 413);
+    assert.equal((await upload('filename=notas.txt', Buffer.from('x'), 'other-token')).status, 403);
+    assert.equal((await upload('filename=notas.txt', Buffer.from('x'), 'invalid-token')).status, 401);
+});
+
+test('downloads attachments only for channel members with safe headers', async () => {
+    const download = (id, token = 'valid-token') => fetch(`${baseUrl}/api/channels/${CHANNEL_ID}/attachments/${id}`, {
+        headers: { Authorization: `Bearer ${token}` }
+    });
+
+    const response = await download(ATTACHMENT_ID);
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get('content-type'), 'application/pdf');
+    assert.equal(response.headers.get('x-content-type-options'), 'nosniff');
+    assert.equal(
+        response.headers.get('content-disposition'),
+        `attachment; filename="Relat_rio final.pdf"; filename*=UTF-8''Relat%C3%B3rio%20final.pdf`
+    );
+    assert.equal(Buffer.from(await response.arrayBuffer()).toString(), '%PDF');
+
+    assert.equal((await download(CHANNEL_ID)).status, 404);
+    assert.equal((await download('nope')).status, 400);
+    assert.equal((await download(ATTACHMENT_ID, 'other-token')).status, 403);
 });
 
 test('requires the invite code to join a channel', async () => {

@@ -171,6 +171,45 @@ test('message service lets only professors and admins post announcements', async
     assert.deepEqual(created.map((input) => input.kind), ['message', 'announcement', 'announcement']);
 });
 
+test('message service stores attachments with their hash and validates them first', async () => {
+    const created = [];
+    const clock = new LamportClock(0);
+    const service = createMessageService({
+        repository: {
+            async create(input) { created.push(input); return { id: 'm1', ...input, attachment: { id: 'a1' } }; },
+            async findAttachment() { return null; }
+        },
+        peerNotifier: { async notifyMessageSent() {} },
+        lamportClock: clock,
+        instanceId: 'message-1',
+        log: silentLog
+    });
+    const user = { id: 's1', role: 'aluno' };
+
+    await assert.rejects(
+        service.sendAttachment({ user, channelId: 'c1', filename: 'a.exe', data: Buffer.from('x') }),
+        (error) => error.status === 415
+    );
+    assert.equal(clock.current(), 0, 'invalid files do not tick the clock');
+
+    await service.sendAttachment({ user, channelId: 'c1', filename: '../trabalho.pdf', data: Buffer.from('abc') });
+    await service.sendAttachment({ user, channelId: 'c1', filename: 'b.png', data: Buffer.from('png'), caption: ' Diagrama ' });
+    assert.equal(created[0].text, 'trabalho.pdf');
+    assert.equal(created[0].attachment.filename, 'trabalho.pdf');
+    assert.equal(created[0].attachment.mimeType, 'application/pdf');
+    assert.equal(
+        created[0].attachment.sha256,
+        'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad'
+    );
+    assert.equal(created[1].text, 'Diagrama');
+    assert.equal(clock.current(), 2);
+
+    await assert.rejects(
+        service.getAttachment({ user, channelId: 'c1', attachmentId: 'a9' }),
+        (error) => error.status === 404
+    );
+});
+
 test('message service applies the Lamport receive rule and ignores its own messages', () => {
     const clock = new LamportClock(3);
     const service = createMessageService({
