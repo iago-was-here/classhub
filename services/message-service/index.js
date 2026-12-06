@@ -1,12 +1,19 @@
 const fs = require('node:fs/promises');
+const os = require('node:os');
 const path = require('node:path');
 const { Pool } = require('pg');
 const { createApp } = require('./src/app');
 const { createAuthClient } = require('./src/auth-client');
+const { LamportClock, createPeerNotifier } = require('./src/lamport-clock');
 const { createMessageStore } = require('./src/message-store');
 const { startOutboxPublisher } = require('./src/outbox-publisher');
 
 const PORT = Number(process.env.PORT || 8082);
+const INSTANCE_ID = process.env.INSTANCE_ID || os.hostname();
+const PEER_URLS = (process.env.PEER_URLS || '')
+    .split(',')
+    .map((url) => url.trim())
+    .filter(Boolean);
 const pool = new Pool({
     host: process.env.DB_HOST || 'localhost',
     port: Number(process.env.DB_PORT || 5432),
@@ -31,14 +38,23 @@ async function start() {
         await pool.query(migration);
     }
 
+    const lamportClock = new LamportClock();
+    const peerNotifier = createPeerNotifier({
+        instanceId: INSTANCE_ID,
+        peerUrls: PEER_URLS
+    });
+
     const app = createApp({
         authClient: createAuthClient({
             url: process.env.AUTH_URL || 'http://localhost:8081/api/auth/validate'
         }),
-        messageStore: createMessageStore(pool)
+        messageStore: createMessageStore(pool),
+        instanceId: INSTANCE_ID,
+        lamportClock,
+        peerNotifier
     });
     const server = app.listen(PORT, () => {
-        console.log(`Message Service rodando na porta ${PORT}`);
+        console.log(`Message Service (${INSTANCE_ID}) rodando na porta ${PORT}`);
     });
     const stopPublisher = startOutboxPublisher(pool, {
         url: process.env.RABBITMQ_URL || `amqp://${process.env.RABBITMQ_USER || 'guest'}:${process.env.RABBITMQ_PASSWORD || 'guest'}@${process.env.RABBITMQ_HOST || 'localhost'}:${process.env.RABBITMQ_PORT || 5672}`

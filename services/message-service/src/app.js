@@ -1,5 +1,7 @@
+const os = require('node:os');
 const cors = require('cors');
 const express = require('express');
+const { LamportClock, createPeerNotifier, parseLamportTimestamp } = require('./lamport-clock');
 const { ChannelNotFoundError, NotChannelMemberError } = require('./message-store');
 
 const MAX_MESSAGE_LENGTH = 5000;
@@ -11,7 +13,14 @@ function getToken(req) {
     return match ? match[1] : req.body?.token;
 }
 
-function createApp({ authClient, messageStore }) {
+function createApp({
+    authClient,
+    messageStore,
+    instanceId = process.env.INSTANCE_ID || os.hostname(),
+    lamportClock = new LamportClock(),
+    peerNotifier = createPeerNotifier({ instanceId }),
+    log = console
+}) {
     const app = express();
     app.disable('x-powered-by');
     app.use(cors());
@@ -149,7 +158,18 @@ function createApp({ authClient, messageStore }) {
         if (!channelId) return undefined;
 
         try {
-            const message = await messageStore.create({ channelId, authorId: user.id, text });
+            const lamportTimestamp = lamportClock.tick();
+            const message = await messageStore.create({
+                channelId,
+                authorId: user.id,
+                text,
+                lamportTimestamp,
+                instanceId
+            });
+            log.log(`[Message ${instanceId}] Mensagem ${message.id} enviada | lamport=${lamportTimestamp}`);
+            await peerNotifier.notifyMessageSent(message, { lamportTimestamp });
+            res.set('X-Instance-Id', instanceId);
+            res.set('X-Lamport-Timestamp', String(lamportTimestamp));
             return res.status(201).json({ success: true, message });
         } catch (error) {
             return handleStoreError(res, error, 'Não foi possível salvar a mensagem');
@@ -182,6 +202,52 @@ function createApp({ authClient, messageStore }) {
 
     app.get('/api/channels/:channelId/messages', listMessages);
     app.get('/api/messages', listMessages);
+
+    app.get('/internal/clock', (req, res) => {
+        return res.status(200).json({
+            instanceId,
+            lamportTimestamp: lamportClock.current()
+        });
+    });
+
+    app.post('/internal/messages', (req, res) => {
+        const rawTimestamp = req.body?.metadata?.lamportTimestamp
+            ?? req.body?.lamportTimestamp
+            ?? req.get('x-lamport-timestamp');
+        const receivedTimestamp = parseLamportTimestamp(rawTimestamp);
+        if (receivedTimestamp === null) {
+            return res.status(400).json({
+                success: false,
+                error: 'Timestamp lógico de Lamport inválido ou ausente'
+            });
+        }
+
+        const senderInstance = req.body?.metadata?.instanceId
+            || req.body?.senderInstance
+            || req.get('x-instance-id')
+            || 'unknown';
+        const messageId = req.body?.message?.id || req.body?.messageId || 'sync';
+
+        if (senderInstance === instanceId) {
+            return res.status(200).json({
+                success: true,
+                instanceId,
+                lamportTimestamp: lamportClock.current()
+            });
+        }
+
+        const updatedTimestamp = lamportClock.receive(receivedTimestamp);
+        log.log(
+            `[Message ${instanceId}] Mensagem ${messageId} recebida de ${senderInstance} | lamport_recebido=${receivedTimestamp} -> lamport_local=${updatedTimestamp}`
+        );
+        return res.status(200).json({
+            success: true,
+            instanceId,
+            senderInstance,
+            receivedTimestamp,
+            lamportTimestamp: updatedTimestamp
+        });
+    });
 
     app.use((error, req, res, next) => {
         if (error.type === 'entity.too.large') {

@@ -14,6 +14,37 @@ x-db-env: &db-env
   DB_USER: postgres
   DB_PASSWORD: postgres
 
+x-message-env: &message-env
+  <<: *db-env
+  RABBITMQ_HOST: rabbitmq
+  RABBITMQ_PORT: 5672
+  AUTH_URL: http://auth-service:8081/api/auth/validate
+
+x-message-service: &message-service
+  build:
+    context: ./services/message-service
+  restart: unless-stopped
+  labels:
+    autoheal: "true"
+  expose:
+    - "8082"
+  volumes:
+    - ./services/message-service:/app
+    - /app/node_modules
+  depends_on:
+    postgres-primary:
+      condition: service_healthy
+    rabbitmq:
+      condition: service_healthy
+    auth-service:
+      condition: service_started
+  healthcheck:
+    test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8082/health').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+    interval: 5s
+    timeout: 3s
+    retries: 3
+    start_period: 15s
+
 services:
 
   frontend:
@@ -70,37 +101,29 @@ services:
       postgres-replica:
         condition: service_started
 
-  message-service:
-    build:
-      context: ./services/message-service
-    restart: unless-stopped
-    deploy:
-      replicas: 2
-    labels:
-      autoheal: "true"
-    expose:
-      - "8082"
-    volumes:
-      - ./services/message-service:/app
-      - /app/node_modules
+  message-1:
+    <<: *message-service
+    container_name: message-1
     environment:
-      <<: *db-env
-      RABBITMQ_HOST: rabbitmq
-      RABBITMQ_PORT: 5672
-      AUTH_URL: http://auth-service:8081/api/auth/validate
-    depends_on:
-      postgres-primary:
-        condition: service_healthy
-      rabbitmq:
-        condition: service_healthy
-      auth-service:
-        condition: service_started
-    healthcheck:
-      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8082/health').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
-      interval: 5s
-      timeout: 3s
-      retries: 3
-      start_period: 15s
+      <<: *message-env
+      INSTANCE_ID: message-1
+      PEER_URLS: http://message-2:8082,http://message-3:8082
+
+  message-2:
+    <<: *message-service
+    container_name: message-2
+    environment:
+      <<: *message-env
+      INSTANCE_ID: message-2
+      PEER_URLS: http://message-1:8082,http://message-3:8082
+
+  message-3:
+    <<: *message-service
+    container_name: message-3
+    environment:
+      <<: *message-env
+      INSTANCE_ID: message-3
+      PEER_URLS: http://message-1:8082,http://message-2:8082
 
   notification-service:
     build:
@@ -152,7 +175,9 @@ services:
     volumes:
       - ./lb/nginx.conf:/etc/nginx/nginx.conf:ro
     depends_on:
-      - message-service
+      - message-1
+      - message-2
+      - message-3
       - notification-service
 
   # Proxy HTTPS com certificado Let's Encrypt (só no servidor):
