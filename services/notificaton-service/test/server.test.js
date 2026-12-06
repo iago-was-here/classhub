@@ -1,7 +1,7 @@
 const assert = require('node:assert/strict');
 const { after, before, test } = require('node:test');
 const { WebSocket } = require('ws');
-const { createNotificationServer } = require('../src/server');
+const { createNotificationServer } = require('../src/http/server');
 
 let service;
 let baseUrl;
@@ -16,7 +16,7 @@ before(async () => {
                 return null;
             }
         },
-        notificationStore: { async healthCheck() {} },
+        channelMembers: { async healthCheck() {} },
         allowedOrigins: ['http://localhost:3000']
     });
     service.setBrokerReady(true);

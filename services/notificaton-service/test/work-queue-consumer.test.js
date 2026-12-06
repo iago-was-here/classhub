@@ -1,7 +1,7 @@
 const assert = require('node:assert/strict');
 const { EventEmitter } = require('node:events');
 const { test } = require('node:test');
-const { QUEUE_NAME, DEAD_LETTER_QUEUE, startRabbitConsumer } = require('../src/rabbit-consumer');
+const { QUEUE_NAME, DEAD_LETTER_QUEUE, startWorkQueueConsumer } = require('../src/messaging/work-queue-consumer');
 
 function createFakeBroker() {
     let deliver;
@@ -50,7 +50,7 @@ function message(content) {
 test('acks a valid message event after delivery succeeds', async () => {
     const broker = createFakeBroker();
     const received = [];
-    const stop = startRabbitConsumer({
+    const stop = startWorkQueueConsumer({
         url: 'amqp://test',
         connect: broker.connect,
         onEvent: async (event) => received.push(event),
@@ -75,7 +75,7 @@ const silentLog = { error: () => {} };
 
 test('sends malformed events straight to the dead letter queue', async () => {
     const broker = createFakeBroker();
-    const stop = startRabbitConsumer({
+    const stop = startWorkQueueConsumer({
         url: 'amqp://test',
         connect: broker.connect,
         onEvent: async () => {},
@@ -95,7 +95,7 @@ test('sends malformed events straight to the dead letter queue', async () => {
 
 test('retries failed events and dead-letters them after the last attempt', async () => {
     const broker = createFakeBroker();
-    const stop = startRabbitConsumer({
+    const stop = startWorkQueueConsumer({
         url: 'amqp://test',
         connect: broker.connect,
         onEvent: async () => { throw new Error('temporary failure'); },
