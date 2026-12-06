@@ -18,13 +18,35 @@ function createChannelsRouter({ channelService, authenticate, useCase }) {
         return res.status(201).json({ success: true, channel });
     }));
 
+    router.post('/api/channels/join', authenticate, useCase('Não foi possível entrar no canal', async (req, res) => {
+        const { channelId, created } = await channelService.joinByInviteCode({
+            user: req.user,
+            inviteCode: req.body?.inviteCode
+        });
+        return res.status(created ? 201 : 200).json({ success: true, subscribed: true, channelId });
+    }));
+
     router.post(
         '/api/channels/:channelId/subscriptions',
         authenticate,
         requireChannelId,
         useCase('Não foi possível se inscrever no canal', async (req, res) => {
-            const created = await channelService.subscribe({ user: req.user, channelId: req.channelId });
+            const created = await channelService.subscribe({
+                user: req.user,
+                channelId: req.channelId,
+                inviteCode: req.body?.inviteCode
+            });
             return res.status(created ? 201 : 200).json({ success: true, subscribed: true });
+        })
+    );
+
+    router.post(
+        '/api/channels/:channelId/invite-code',
+        authenticate,
+        requireChannelId,
+        useCase('Não foi possível gerar outro código de convite', async (req, res) => {
+            const inviteCode = await channelService.regenerateInviteCode({ user: req.user, channelId: req.channelId });
+            return res.status(200).json({ success: true, inviteCode });
         })
     );
 

@@ -20,6 +20,18 @@ async function assertChannelMembership(queryable, channelId, userId) {
     if (!result.rows[0].user_id) throw new NotChannelMemberError();
 }
 
+const CHANNEL_ACCESS_COLUMNS = 'channels.id, channels.name, channels.created_by, channels.invite_code';
+
+function mapChannelAccess(row) {
+    return {
+        id: row.id,
+        name: row.name,
+        createdBy: row.created_by,
+        inviteCode: row.invite_code,
+        isMember: Boolean(row.is_member)
+    };
+}
+
 async function assertChannelExists(queryable, channelId) {
     const channel = await queryable.query('SELECT 1 FROM channels WHERE id = $1', [channelId]);
     if (channel.rowCount === 0) throw new ChannelNotFoundError();
@@ -27,13 +39,13 @@ async function assertChannelExists(queryable, channelId) {
 
 function createChannelRepository(pool) {
     return {
-        createChannel({ userId, name, description }) {
+        createChannel({ userId, name, description, inviteCode }) {
             return withTransaction(pool, async (client) => {
                 const result = await client.query(
-                    `INSERT INTO channels (name, description, created_by)
-                     VALUES ($1, $2, $3)
-                     RETURNING id, name, description, created_by, created_at`,
-                    [name, description, userId]
+                    `INSERT INTO channels (name, description, created_by, invite_code)
+                     VALUES ($1, $2, $3, $4)
+                     RETURNING id, name, description, created_by, created_at, invite_code`,
+                    [name, description, userId, inviteCode]
                 );
                 const channel = result.rows[0];
                 await client.query(
@@ -47,7 +59,7 @@ function createChannelRepository(pool) {
         async listChannels({ userId }) {
             const result = await pool.query(
                 `SELECT channels.id, channels.name, channels.description,
-                        channels.created_by, channels.created_at,
+                        channels.created_by, channels.created_at, channels.invite_code,
                         COUNT(members.user_id)::integer AS member_count,
                         BOOL_OR(members.user_id = $1) AS is_member
                  FROM channels
@@ -57,6 +69,38 @@ function createChannelRepository(pool) {
                 [userId]
             );
             return result.rows.map(mapChannel);
+        },
+
+        /** Dados usados para autorizar a entrada no canal; null se o canal não existe. */
+        async findChannelAccess({ channelId, userId }) {
+            const result = await pool.query(
+                `SELECT ${CHANNEL_ACCESS_COLUMNS},
+                        EXISTS (
+                            SELECT 1 FROM channel_members
+                            WHERE channel_id = channels.id AND user_id = $2
+                        ) AS is_member
+                 FROM channels
+                 WHERE channels.id = $1`,
+                [channelId, userId]
+            );
+            return result.rowCount === 0 ? null : mapChannelAccess(result.rows[0]);
+        },
+
+        async findChannelByInviteCode({ inviteCode }) {
+            const result = await pool.query(
+                `SELECT ${CHANNEL_ACCESS_COLUMNS} FROM channels WHERE channels.invite_code = $1`,
+                [inviteCode]
+            );
+            return result.rowCount === 0 ? null : mapChannelAccess(result.rows[0]);
+        },
+
+        /** Troca o código de convite; retorna false se o canal não existe. */
+        async updateInviteCode({ channelId, inviteCode }) {
+            const result = await pool.query(
+                'UPDATE channels SET invite_code = $2 WHERE id = $1 RETURNING id',
+                [channelId, inviteCode]
+            );
+            return result.rowCount > 0;
         },
 
         async subscribe({ channelId, userId }) {

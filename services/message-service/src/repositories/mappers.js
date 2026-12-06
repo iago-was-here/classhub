@@ -20,7 +20,8 @@ function mapChannel(row) {
         createdBy: row.created_by,
         createdAt: row.created_at,
         memberCount: Number(row.member_count || 0),
-        isMember: Boolean(row.is_member)
+        isMember: Boolean(row.is_member),
+        inviteCode: row.invite_code || null
     };
 }
 

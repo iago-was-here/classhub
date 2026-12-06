@@ -58,6 +58,12 @@ class NotChannelMemberError extends ForbiddenError {
     }
 }
 
+class InvalidInviteCodeError extends ForbiddenError {
+    constructor(message = 'Código de convite inválido') {
+        super(message);
+    }
+}
+
 class ChannelCreatorCannotLeaveError extends ConflictError {
     constructor(message = 'O criador do canal não pode sair dele') {
         super(message);
@@ -74,5 +80,6 @@ module.exports = {
     ServiceUnavailableError,
     ChannelNotFoundError,
     NotChannelMemberError,
+    InvalidInviteCodeError,
     ChannelCreatorCannotLeaveError
 };
