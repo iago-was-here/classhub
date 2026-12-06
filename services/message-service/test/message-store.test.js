@@ -1,6 +1,7 @@
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
-const { createMessageStore, NotChannelMemberError } = require('../src/message-store');
+const { NotChannelMemberError } = require('../src/domain/errors');
+const { createMessageStore } = require('../src/repositories');
 
 const silentLog = { warn: () => {} };
 const messageRow = { id: 'm1', user_id: 'u1', author: 'ana', text: 'oi', lamport_timestamp: 3, instance_id: 'message-1', created_at: '2026-12-06T00:00:00Z' };

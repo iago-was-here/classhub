@@ -3,7 +3,7 @@ const cors = require('cors');
 const express = require('express');
 const { LamportClock, parseLamportTimestamp } = require('./distributed/lamport-clock');
 const { createPeerNotifier } = require('./distributed/peer-notifier');
-const { ChannelNotFoundError, NotChannelMemberError } = require('./message-store');
+const { ChannelNotFoundError, NotChannelMemberError } = require('./domain/errors');
 
 const MAX_MESSAGE_LENGTH = 5000;
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;

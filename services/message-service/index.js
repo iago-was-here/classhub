@@ -7,7 +7,7 @@ const { createAuthClient } = require('./src/clients/auth-client');
 const { createBullyCoordinator, parseNodeId, parsePeerNodes } = require('./src/distributed/bully-election');
 const { LamportClock } = require('./src/distributed/lamport-clock');
 const { createPeerNotifier } = require('./src/distributed/peer-notifier');
-const { createMessageStore } = require('./src/message-store');
+const { createMessageStore } = require('./src/repositories');
 const { startOutboxPublisher } = require('./src/messaging/outbox-publisher');
 
 const PORT = Number(process.env.PORT || 8082);
