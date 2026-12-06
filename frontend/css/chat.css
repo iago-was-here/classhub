@@ -161,6 +161,14 @@ body {
   transition: all 0.2s ease;
 }
 
+a.btn-join-by-code {
+  text-decoration: none;
+}
+
+.btn-join-by-code[hidden] {
+  display: none;
+}
+
 .btn-join-by-code:hover {
   color: #ffffff;
   border-color: var(--crimson-primary);

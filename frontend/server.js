@@ -38,6 +38,8 @@ const server = http.createServer((req, res) => {
     pathname = '/recuperacao.html';
   } else if (pathname === '/chat' || pathname === '/dashboard' || pathname === '/app') {
     pathname = '/index.html';
+  } else if (pathname === '/admin') {
+    pathname = '/admin.html';
   }
 
   // Previne Directory Traversal

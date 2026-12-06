@@ -39,6 +39,9 @@
         <button id="btn-join-by-code" class="btn-join-by-code">
           <i class="bi bi-key"></i> Entrar com código
         </button>
+        <a id="btn-admin-users" href="admin.html" class="btn-join-by-code" hidden>
+          <i class="bi bi-shield-lock"></i> Administração
+        </a>
       </div>
 
       <!-- Campo de Pesquisa Rápida -->
@@ -279,6 +282,9 @@
         const newChannelBtn = document.getElementById('btn-open-new-channel');
         if (newChannelBtn) newChannelBtn.style.display = 'none';
       }
+
+      // Página de administração de usuários (o Auth Service também exige admin).
+      document.getElementById('btn-admin-users').hidden = user?.role !== 'admin';
 
       // Iniciais do Avatar
       const initials = displayName.split(' ').map(n => n[0]).filter(Boolean).slice(0, 2).join('').toUpperCase() || 'U';

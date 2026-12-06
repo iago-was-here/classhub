@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ClassHub - Administração de Usuários</title>
+
+  <!-- Bootstrap 5 Icons -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css">
+
+  <!-- Paleta Onyx & Crimson do chat + estilos da página de administração -->
+  <link rel="stylesheet" href="css/chat.css">
+  <link rel="stylesheet" href="css/admin.css">
+</head>
+<body class="admin-body">
+  <div class="admin-page">
+    <header class="admin-header">
+      <div>
+        <h1 class="admin-title"><i class="bi bi-shield-lock"></i> Administração de usuários</h1>
+        <p class="admin-subtitle">Pesquise usuários e altere o papel de cada um (aluno, professor ou admin).</p>
+      </div>
+      <a href="index.html" class="admin-back-link"><i class="bi bi-arrow-left"></i> Voltar ao chat</a>
+    </header>
+
+    <p class="admin-notice">
+      <i class="bi bi-info-circle"></i>
+      O papel fica gravado no token de sessão: a pessoa passa a ter as novas permissões no próximo login.
+    </p>
+
+    <form id="admin-filters" class="admin-filters">
+      <input type="search" id="admin-search" placeholder="Buscar por nome, username ou email..." maxlength="100" autocomplete="off">
+      <select id="admin-role-filter" aria-label="Filtrar por papel">
+        <option value="">Todos os papéis</option>
+        <option value="aluno">Aluno</option>
+        <option value="professor">Professor</option>
+        <option value="admin">Admin</option>
+      </select>
+      <button type="submit" class="admin-btn-primary"><i class="bi bi-search"></i> Buscar</button>
+    </form>
+
+    <div id="admin-feedback" class="admin-feedback" role="status" hidden></div>
+
+    <div class="admin-table-wrapper">
+      <table class="admin-table">
+        <thead>
+          <tr>
+            <th>Nome</th>
+            <th>Username</th>
+            <th>Email</th>
+            <th>Cadastro</th>
+            <th>Papel</th>
+            <th></th>
+          </tr>
+        </thead>
+        <tbody id="admin-users-body"></tbody>
+      </table>
+    </div>
+
+    <footer class="admin-pagination">
+      <button id="admin-prev" class="admin-btn-secondary" disabled><i class="bi bi-chevron-left"></i> Anterior</button>
+      <span id="admin-page-info">-</span>
+      <button id="admin-next" class="admin-btn-secondary" disabled>Próxima <i class="bi bi-chevron-right"></i></button>
+    </footer>
+  </div>
+
+  <script src="js/config.js"></script>
+  <script src="js/api.js"></script>
+  <script src="js/admin.js"></script>
+</body>
+</html>
