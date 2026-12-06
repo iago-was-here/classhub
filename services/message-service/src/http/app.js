@@ -11,6 +11,7 @@ const { createChannelService } = require('../services/channel-service');
 const { createMessageService } = require('../services/message-service');
 const { createAuthenticate } = require('./middleware/authenticate');
 const { createErrorHandler, createUseCaseHandler } = require('./middleware/error-handler');
+const { createAttachmentsRouter } = require('./routes/attachments.routes');
 const { createChannelsRouter } = require('./routes/channels.routes');
 const { createHealthRouter } = require('./routes/health.routes');
 const { createClockRouter, createElectionRouter } = require('./routes/internal.routes');
@@ -44,6 +45,7 @@ function createApp({
     app.use(createHealthRouter({ messageStore }));
     app.use(createChannelsRouter({ channelService, authenticate, useCase }));
     app.use(createMessagesRouter({ messageService, authenticate, useCase, instanceId }));
+    app.use(createAttachmentsRouter({ messageService, authenticate, useCase, instanceId }));
     app.use(createClockRouter({ messageService }));
     app.use(createElectionRouter({ electionCoordinator, instanceId }));
 

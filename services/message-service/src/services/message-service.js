@@ -2,7 +2,9 @@
  * Casos de uso de mensagens: envio (com relógio de Lamport e propagação aos
  * pares), leitura do histórico e sincronização do relógio vinda de outra instância.
  */
-const { ForbiddenError, ValidationError } = require('../domain/errors');
+const { createHash } = require('node:crypto');
+const { validateAttachment, validateCaption } = require('../domain/attachment');
+const { ForbiddenError, NotFoundError, ValidationError } = require('../domain/errors');
 const { canPostAnnouncement } = require('../domain/roles');
 const { parseLamportTimestamp } = require('../distributed/lamport-clock');
 
@@ -26,6 +28,31 @@ function createMessageService({ repository, lamportClock, peerNotifier, instance
             log.log(`[Message ${instanceId}] Mensagem ${message.id} enviada | lamport=${lamportTimestamp}`);
             await peerNotifier.notifyMessageSent(message, { lamportTimestamp });
             return { message, lamportTimestamp };
+        },
+
+        /** Envia um arquivo como mensagem do canal (a legenda vira o texto). */
+        async sendAttachment({ user, channelId, filename, data, caption }) {
+            const metadata = validateAttachment({ filename, data });
+            const text = validateCaption(caption) || metadata.filename;
+            const lamportTimestamp = lamportClock.tick();
+            const message = await repository.create({
+                channelId,
+                authorId: user.id,
+                text,
+                kind: 'message',
+                attachment: { ...metadata, data, sha256: createHash('sha256').update(data).digest('hex') },
+                lamportTimestamp,
+                instanceId
+            });
+            log.log(`[Message ${instanceId}] Anexo ${message.attachment?.id} enviado | lamport=${lamportTimestamp}`);
+            await peerNotifier.notifyMessageSent(message, { lamportTimestamp });
+            return { message, lamportTimestamp };
+        },
+
+        async getAttachment({ user, channelId, attachmentId }) {
+            const attachment = await repository.findAttachment({ channelId, attachmentId, userId: user.id });
+            if (!attachment) throw new NotFoundError('Anexo não encontrado');
+            return attachment;
         },
 
         listMessages({ user, channelId, limit, before, kind = null }) {

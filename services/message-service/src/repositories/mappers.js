@@ -9,6 +9,14 @@ function mapMessage(row) {
         kind: row.kind || 'message',
         lamportTimestamp: row.lamport_timestamp != null ? Number(row.lamport_timestamp) : null,
         instanceId: row.instance_id || null,
+        attachment: row.attachment_id
+            ? {
+                id: row.attachment_id,
+                filename: row.attachment_filename,
+                mimeType: row.attachment_mime_type,
+                size: Number(row.attachment_size)
+            }
+            : null,
         createdAt: row.created_at
     };
 }

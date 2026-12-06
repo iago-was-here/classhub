@@ -40,6 +40,18 @@ class ConflictError extends AppError {
     }
 }
 
+class PayloadTooLargeError extends AppError {
+    constructor(message = 'Requisição muito grande') {
+        super(message, 413);
+    }
+}
+
+class UnsupportedMediaTypeError extends AppError {
+    constructor(message = 'Tipo de conteúdo não suportado') {
+        super(message, 415);
+    }
+}
+
 class ServiceUnavailableError extends AppError {
     constructor(message = 'Serviço indisponível') {
         super(message, 503);
@@ -77,6 +89,8 @@ module.exports = {
     ForbiddenError,
     NotFoundError,
     ConflictError,
+    PayloadTooLargeError,
+    UnsupportedMediaTypeError,
     ServiceUnavailableError,
     ChannelNotFoundError,
     NotChannelMemberError,
