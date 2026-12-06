@@ -147,6 +147,30 @@ test('message service ticks the clock, persists and notifies peers in order', as
     assert.deepEqual(events, [['create', 5], ['notify', 'm1', 5]]);
 });
 
+test('message service lets only professors and admins post announcements', async () => {
+    const created = [];
+    const clock = new LamportClock(0);
+    const service = createMessageService({
+        repository: { async create(input) { created.push(input); return { id: `m${created.length}`, ...input }; } },
+        peerNotifier: { async notifyMessageSent() {} },
+        lamportClock: clock,
+        instanceId: 'message-1',
+        log: silentLog
+    });
+
+    await assert.rejects(
+        service.sendMessage({ user: { id: 's1', role: 'aluno' }, channelId: 'c1', text: 'aviso', kind: 'announcement' }),
+        ForbiddenError
+    );
+    assert.equal(clock.current(), 0, 'rejected announcements do not tick the clock');
+    assert.equal(created.length, 0);
+
+    await service.sendMessage({ user: { id: 's1', role: 'aluno' }, channelId: 'c1', text: 'dúvida' });
+    await service.sendMessage({ user: { id: 'p1', role: 'professor' }, channelId: 'c1', text: 'aviso', kind: 'announcement' });
+    await service.sendMessage({ user: { id: 'a1', role: 'admin' }, channelId: 'c1', text: 'aviso', kind: 'announcement' });
+    assert.deepEqual(created.map((input) => input.kind), ['message', 'announcement', 'announcement']);
+});
+
 test('message service applies the Lamport receive rule and ignores its own messages', () => {
     const clock = new LamportClock(3);
     const service = createMessageService({

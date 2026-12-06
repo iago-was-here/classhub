@@ -1,9 +1,11 @@
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
 const { ValidationError } = require('../src/domain/errors');
-const { canCreateChannel } = require('../src/domain/roles');
+const { canCreateChannel, canPostAnnouncement } = require('../src/domain/roles');
 const {
+    parseMessageKindFilter,
     parsePagination,
+    validateMessageKind,
     validateChannelId,
     validateChannelInput,
     validateMessageText
@@ -17,6 +19,24 @@ const {
 } = require('../src/domain/invite-code');
 
 const CHANNEL_ID = '123e4567-e89b-42d3-a456-426614174000';
+
+test('message kind defaults to message and only accepts known kinds', () => {
+    assert.equal(validateMessageKind(undefined), 'message');
+    assert.equal(validateMessageKind(''), 'message');
+    assert.equal(validateMessageKind('announcement'), 'announcement');
+    assert.throws(() => validateMessageKind('urgent'), ValidationError);
+    assert.throws(() => validateMessageKind(['announcement']), ValidationError);
+    assert.equal(parseMessageKindFilter(undefined), null);
+    assert.equal(parseMessageKindFilter('announcement'), 'announcement');
+    assert.throws(() => parseMessageKindFilter('urgent'), ValidationError);
+});
+
+test('only professors and admins can post announcements', () => {
+    assert.equal(canPostAnnouncement({ id: 'p1', role: 'professor' }), true);
+    assert.equal(canPostAnnouncement({ id: 'a1', role: 'admin' }), true);
+    assert.equal(canPostAnnouncement({ id: 's1', role: 'aluno' }), false);
+    assert.equal(canPostAnnouncement(null), false);
+});
 
 test('invite codes are random, unambiguous and normalized', () => {
     const codes = new Set(Array.from({ length: 50 }, generateInviteCode));

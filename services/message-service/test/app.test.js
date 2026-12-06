@@ -74,6 +74,7 @@ test('persists an authenticated message and accepts the legacy body token', asyn
         channelId: CHANNEL_ID,
         authorId: 'user-123',
         text: 'Olá turma',
+        kind: 'message',
         lamportTimestamp: 1,
         instanceId: 'message-1'
     });
@@ -114,8 +115,39 @@ test('lists messages with bounded pagination for authenticated users', async () 
         channelId: CHANNEL_ID,
         userId: 'user-123',
         limit: 100,
-        before: null
+        before: null,
+        kind: null
     });
+});
+
+test('only professors and admins post announcements', async () => {
+    const send = (token, body) => fetch(`${baseUrl}/api/channels/${CHANNEL_ID}/messages`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify(body)
+    });
+
+    const student = await send('student-token', { text: 'Prova adiada', kind: 'announcement' });
+    assert.equal(student.status, 403);
+    assert.equal((await student.json()).error, 'Apenas professores podem publicar avisos');
+
+    assert.equal((await send('valid-token', { text: 'Oi', kind: 'urgent' })).status, 400);
+
+    const professor = await send('valid-token', { text: 'Prova adiada', kind: 'announcement' });
+    assert.equal(professor.status, 201);
+    assert.equal((await professor.json()).message.kind, 'announcement');
+    assert.equal(created.kind, 'announcement');
+
+    const filtered = await fetch(`${baseUrl}/api/channels/${CHANNEL_ID}/messages?kind=announcement`, {
+        headers: { Authorization: 'Bearer student-token' }
+    });
+    assert.equal(filtered.status, 200);
+    assert.equal(listed.kind, 'announcement');
+
+    const invalidFilter = await fetch(`${baseUrl}/api/channels/${CHANNEL_ID}/messages?kind=urgent`, {
+        headers: { Authorization: 'Bearer student-token' }
+    });
+    assert.equal(invalidFilter.status, 400);
 });
 
 test('creates discoverable channels and supports idempotent subscriptions', async () => {
