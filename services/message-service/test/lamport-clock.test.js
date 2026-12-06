@@ -63,7 +63,7 @@ test('propagates Lamport timestamps across 3 Message instances', async () => {
 
     const stubAuthClient = {
         async validateToken(token) {
-            return token === 'valid-token' ? { id: 'user-1' } : null;
+            return token === 'valid-token' ? { id: 'user-1', role: 'professor' } : null;
         }
     };
     const stubStore = {

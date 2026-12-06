@@ -139,7 +139,10 @@ const wsProxy = createProxyMiddleware({
     pathFilter: '/ws',
     target: NOTIFICATION_SERVICE_URL,
     changeOrigin: true,
-    ws: true,
+    // ws: false de propósito: com ws: true o http-proxy-middleware registra o próprio
+    // listener de 'upgrade' na primeira requisição HTTP e passa a competir com o handler
+    // manual abaixo (que valida Origin e ticket). O upgrade é feito só via wsProxy.upgrade().
+    ws: false,
     on: {
         error: handleProxyError(NOTIFICATION_SERVICE_URL)
     }
@@ -194,4 +197,4 @@ server.on('upgrade', (req, socket, head) => {
 
 server.listen(PORT, () => {
     console.log(`API Gateway do ClassHub rodando na porta ${PORT}`);
-});
+});

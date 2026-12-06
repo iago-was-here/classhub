@@ -15,7 +15,8 @@ before(async () => {
         log: { log: () => {}, warn: () => {}, error: () => {} },
         authClient: {
             async validateToken(token) {
-                if (token === 'valid-token') return { id: 'user-123' };
+                if (token === 'valid-token') return { id: 'user-123', role: 'professor' };
+                if (token === 'aluno-token') return { id: 'user-456', role: 'aluno' };
                 if (token === 'other-token') return { id: 'other-user' };
                 return null;
             }
@@ -104,6 +105,15 @@ test('lists messages with bounded pagination for authenticated users', async () 
         limit: 100,
         before: null
     });
+});
+
+test('only professors can create channels', async () => {
+    const response = await fetch(`${baseUrl}/api/channels`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer aluno-token' },
+        body: JSON.stringify({ name: 'Canal de aluno' })
+    });
+    assert.equal(response.status, 403);
 });
 
 test('creates discoverable channels and supports idempotent subscriptions', async () => {

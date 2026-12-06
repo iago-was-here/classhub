@@ -79,6 +79,36 @@ function createToken(user) {
     );
 }
 
+// Senhas cadastradas antes da migração para bcrypt usavam scrypt no formato "salt:hash".
+function isLegacyScryptHash(storedHash) {
+    return typeof storedHash === 'string' && /^[0-9a-f]+:[0-9a-f]{128}$/i.test(storedHash);
+}
+
+function legacyScryptMatches(password, storedHash) {
+    const [salt, passwordHash] = storedHash.split(':');
+    const calculated = crypto.scryptSync(password, salt, 64);
+    const expected = Buffer.from(passwordHash, 'hex');
+    return calculated.length === expected.length && crypto.timingSafeEqual(calculated, expected);
+}
+
+async function verifyPassword(user, password) {
+    if (!user || typeof user.password_hash !== 'string') return false;
+
+    if (!isLegacyScryptHash(user.password_hash)) {
+        return bcrypt.compare(password, user.password_hash);
+    }
+
+    if (!legacyScryptMatches(password, user.password_hash)) return false;
+
+    // Migra o hash legado para bcrypt no primeiro login bem-sucedido
+    const newHash = await bcrypt.hash(password, BCRYPT_ROUNDS);
+    await poolPrimary.query(
+        'UPDATE users SET password_hash = $1, updated_at = NOW() WHERE id = $2 AND password_hash = $3',
+        [newHash, user.id, user.password_hash]
+    );
+    return true;
+}
+
 function validPassword(password) {
     return typeof password === 'string' && password.length >= 8;
 }
@@ -135,7 +165,7 @@ async function check(req, res) {
     );
     const user = result.rows[0];
 
-    if (!user || !(await bcrypt.compare(password, user.password_hash))) {
+    if (!(await verifyPassword(user, password))) {
         return res.status(401).json({ valid: false, error: 'Nome de usuário ou senha inválidos' });
     }
 
