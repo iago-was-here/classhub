@@ -42,6 +42,9 @@ x-message-env: &message-env
   AUTH_URL: http://auth-service:8081/api/auth/validate
   ELECTION_HEARTBEAT_INTERVAL_MS: ${ELECTION_HEARTBEAT_INTERVAL_MS:-1000}
   ELECTION_TIMEOUT_MS: ${ELECTION_TIMEOUT_MS:-3000}
+  # Consultas DNS a instâncias paradas demoram ~4 s e saturam o threadpool do libuv
+  # (padrão: 4 threads), travando a chamada ao auth-service (503).
+  UV_THREADPOOL_SIZE: 16
 
 x-message-service: &message-service
   build:
