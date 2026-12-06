@@ -128,6 +128,40 @@ O script `./demo-consistencia.sh` compara esse modelo com a **consistência fort
 
 O custo da consistência forte é a latência de cada escrita e a disponibilidade: se a única réplica síncrona cair, as escritas param. Por isso o ClassHub usa a replicação assíncrona. O Auth Service lê o login na réplica, mas o cadastro já devolve o token, então o fluxo normal não depende de ler um dado recém-escrito.
 
+## Eleição de Líder (Algoritmo Bully) e Outbox
+
+As três instâncias do Message Service (`message-1`, `message-2`, `message-3`) possuem IDs numéricos distintos (`NODE_ID=1`, `2` e `3`) e executam eleição de líder pelo **algoritmo Bully**:
+
+* O líder atual envia heartbeats periódicos (`ELECTION_HEARTBEAT_INTERVAL_MS=1000`).
+* Se o líder parar de responder por `ELECTION_TIMEOUT_MS` (padrão `3000` ms), os seguidores iniciam eleição enviando `ELECTION` aos nós de ID maior; quando nenhum nó superior responde, o nó assume a liderança e anuncia `COORDINATOR`.
+* Apenas a instância eleita como líder executa a publicação de eventos pendentes do `message_outbox` no RabbitMQ (com bloqueio transacional `pg_try_advisory_xact_lock` e `FOR UPDATE SKIP LOCKED` para evitar duplicidade em trocas de liderança). Nós seguidores permanecem com a publicação do outbox pausada.
+
+### Como rodar e testar a queda do líder
+
+Suba a stack e execute o script de demonstração:
+
+```sh
+docker compose up -d --build
+./demo-eleicao-lider.sh          # passo a passo com pausas
+./demo-eleicao-lider.sh --auto   # execução contínua
+```
+
+Para testar manualmente a queda do líder e acompanhar os logs em tempo real:
+
+```sh
+# 1. Acompanhar logs de eleição e outbox das 3 instâncias
+docker compose logs -f message-1 message-2 message-3
+
+# 2. Em outro terminal, consultar o estado atual de eleição (ex.: message-3 é o líder inicial)
+docker exec message-3 node -e "fetch('http://127.0.0.1:8082/internal/election').then(r=>r.text()).then(console.log)"
+
+# 3. Derrubar o líder atual e observar message-2 assumir em poucos segundos
+docker stop message-3
+
+# 4. Religar message-3 e observar a reeleição devolvendo a liderança ao nó de maior ID
+docker start message-3
+```
+
 ## Monitoramento
 
 O serviço `dozzle` é um painel web leve, com cerca de 15 MB de memória, que mostra os logs de cada container e o uso de CPU e memória em tempo real. O Docker socket é montado como somente leitura.
