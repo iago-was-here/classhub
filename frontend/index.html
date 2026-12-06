@@ -373,30 +373,37 @@
         return new Date(value).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
       }
 
-      function connectNotifications() {
-        const url = new URL(`${CONFIG.NOTIFICATION_URL}/ws`);
-        url.searchParams.set('token', token);
-        notificationSocket = new WebSocket(url);
-        notificationSocket.addEventListener('message', event => {
-          let notification;
-          try {
-            notification = JSON.parse(event.data);
-          } catch (error) {
-            return;
-          }
-          if (notification.type !== 'message.created.v1' || notification.data.channelId !== activeChannel?.id) return;
-          appendMessage({
-            id: notification.data.id,
-            name: notification.data.author || notification.data.authorId,
-            username: notification.data.author ? `@${notification.data.author}` : '',
-            text: notification.data.text,
-            time: formatMessageTime(notification.data.createdAt),
-            isOwn: notification.data.authorId === user?.id
+      async function connectNotifications() {
+        try {
+          const { ticket } = await apiRequest('/api/ws/ticket', { method: 'POST' });
+          const url = new URL(`${CONFIG.NOTIFICATION_URL}/ws`);
+          url.searchParams.set('ticket', ticket);
+          notificationSocket = new WebSocket(url);
+
+          notificationSocket.addEventListener('message', event => {
+            let notification;
+            try {
+              notification = JSON.parse(event.data);
+            } catch (error) {
+              return;
+            }
+            if (notification.type !== 'message.created.v1' || notification.data.channelId !== activeChannel?.id) return;
+            appendMessage({
+              id: notification.data.id,
+              name: notification.data.author || notification.data.authorId,
+              username: notification.data.author ? `@${notification.data.author}` : '',
+              text: notification.data.text,
+              time: formatMessageTime(notification.data.createdAt),
+              isOwn: notification.data.authorId === user?.id
+            });
           });
-        });
-        notificationSocket.addEventListener('close', () => {
+
+          notificationSocket.addEventListener('close', () => {
+            if (token) notificationRetry = setTimeout(connectNotifications, 3000);
+          });
+        } catch (error) {
           if (token) notificationRetry = setTimeout(connectNotifications, 3000);
-        });
+        }
       }
 
       function showOperationError(error) {
