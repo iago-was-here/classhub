@@ -1,12 +1,25 @@
 const fs = require('node:fs/promises');
+const os = require('node:os');
 const path = require('node:path');
 const { Pool } = require('pg');
 const { createApp } = require('./src/app');
 const { createAuthClient } = require('./src/auth-client');
+const { createBullyCoordinator, parseNodeId, parsePeerNodes } = require('./src/bully-election');
+const { LamportClock, createPeerNotifier } = require('./src/lamport-clock');
 const { createMessageStore } = require('./src/message-store');
 const { startOutboxPublisher } = require('./src/outbox-publisher');
 
 const PORT = Number(process.env.PORT || 8082);
+const INSTANCE_ID = process.env.INSTANCE_ID || os.hostname();
+const NODE_ID = parseNodeId(process.env.NODE_ID, INSTANCE_ID);
+const PEER_URLS = (process.env.PEER_URLS || '')
+    .split(',')
+    .map((url) => url.trim())
+    .filter(Boolean);
+const PEER_NODES = parsePeerNodes({
+    peerNodesEnv: process.env.PEER_NODES || '',
+    peerUrlsEnv: process.env.PEER_URLS || ''
+});
 const pool = new Pool({
     host: process.env.DB_HOST || 'localhost',
     port: Number(process.env.DB_PORT || 5432),
@@ -31,22 +44,45 @@ async function start() {
         await pool.query(migration);
     }
 
+    const lamportClock = new LamportClock();
+    const peerNotifier = createPeerNotifier({
+        instanceId: INSTANCE_ID,
+        peerUrls: PEER_URLS
+    });
+    const electionCoordinator = createBullyCoordinator({
+        nodeId: NODE_ID,
+        instanceId: INSTANCE_ID,
+        peers: PEER_NODES,
+        heartbeatIntervalMs: Number(process.env.ELECTION_HEARTBEAT_INTERVAL_MS || 1000),
+        electionTimeoutMs: Number(process.env.ELECTION_TIMEOUT_MS || 3000),
+        requestTimeoutMs: Number(process.env.ELECTION_REQUEST_TIMEOUT_MS || 800),
+        coordinatorTimeoutMs: Number(process.env.ELECTION_COORDINATOR_TIMEOUT_MS || 2000)
+    });
+
     const app = createApp({
         authClient: createAuthClient({
             url: process.env.AUTH_URL || 'http://localhost:8081/api/auth/validate'
         }),
-        messageStore: createMessageStore(pool)
+        messageStore: createMessageStore(pool),
+        instanceId: INSTANCE_ID,
+        lamportClock,
+        peerNotifier,
+        electionCoordinator
     });
     const server = app.listen(PORT, () => {
-        console.log(`Message Service rodando na porta ${PORT}`);
+        console.log(`Message Service (${INSTANCE_ID}, nodeId=${NODE_ID}) rodando na porta ${PORT}`);
+        electionCoordinator.start();
     });
     const stopPublisher = startOutboxPublisher(pool, {
-        url: process.env.RABBITMQ_URL || `amqp://${process.env.RABBITMQ_USER || 'guest'}:${process.env.RABBITMQ_PASSWORD || 'guest'}@${process.env.RABBITMQ_HOST || 'localhost'}:${process.env.RABBITMQ_PORT || 5672}`
+        url: process.env.RABBITMQ_URL || `amqp://${process.env.RABBITMQ_USER || 'guest'}:${process.env.RABBITMQ_PASSWORD || 'guest'}@${process.env.RABBITMQ_HOST || 'localhost'}:${process.env.RABBITMQ_PORT || 5672}`,
+        instanceId: INSTANCE_ID,
+        isLeader: () => electionCoordinator.getState().isLeader
     });
 
     async function shutdown() {
-        server.close();
+        electionCoordinator.stop();
         await stopPublisher();
+        server.close();
         await pool.end();
     }
 

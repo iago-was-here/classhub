@@ -10,6 +10,8 @@ function mapMessage(row) {
         authorId: row.user_id,
         author: row.author || null,
         text: row.text,
+        lamportTimestamp: row.lamport_timestamp != null ? Number(row.lamport_timestamp) : null,
+        instanceId: row.instance_id || null,
         createdAt: row.created_at
     };
 }
@@ -113,16 +115,16 @@ function createMessageStore(pool) {
             return false;
         },
 
-        async create({ channelId, authorId, text }) {
+        async create({ channelId, authorId, text, lamportTimestamp = null, instanceId = null }) {
             const client = await pool.connect();
             try {
                 await client.query('BEGIN');
                 await assertChannelMembership(client, channelId, authorId);
                 const result = await client.query(
-                    `INSERT INTO messages (channel_id, user_id, text)
-                     VALUES ($1, $2, $3)
-                     RETURNING id, channel_id, user_id, text, created_at`,
-                    [channelId, authorId, text]
+                    `INSERT INTO messages (channel_id, user_id, text, lamport_timestamp, instance_id)
+                     VALUES ($1, $2, $3, $4, $5)
+                     RETURNING id, channel_id, user_id, text, lamport_timestamp, instance_id, created_at`,
+                    [channelId, authorId, text, lamportTimestamp, instanceId]
                 );
                 const message = result.rows[0];
                 const author = await client.query('SELECT username FROM users WHERE id = $1', [authorId]);
@@ -132,6 +134,10 @@ function createMessageStore(pool) {
                     eventId,
                     type: 'message.created.v1',
                     occurredAt: message.created_at,
+                    metadata: {
+                        instanceId,
+                        lamportTimestamp
+                    },
                     data: mapMessage(message)
                 };
                 await client.query(
@@ -152,7 +158,8 @@ function createMessageStore(pool) {
         async list({ channelId, userId, limit, before }) {
             await assertChannelMembership(pool, channelId, userId);
             const result = await pool.query(
-                `SELECT m.id, m.user_id, u.username AS author, m.text, m.created_at
+                `SELECT m.id, m.user_id, u.username AS author, m.text,
+                        m.lamport_timestamp, m.instance_id, m.created_at
                  FROM messages m
                  JOIN users u ON u.id = m.user_id
                  WHERE m.channel_id = $1
