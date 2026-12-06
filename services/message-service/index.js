@@ -8,7 +8,7 @@ const { createBullyCoordinator, parseNodeId, parsePeerNodes } = require('./src/d
 const { LamportClock } = require('./src/distributed/lamport-clock');
 const { createPeerNotifier } = require('./src/distributed/peer-notifier');
 const { createMessageStore } = require('./src/message-store');
-const { startOutboxPublisher } = require('./src/outbox-publisher');
+const { startOutboxPublisher } = require('./src/messaging/outbox-publisher');
 
 const PORT = Number(process.env.PORT || 8082);
 const INSTANCE_ID = process.env.INSTANCE_ID || os.hostname();

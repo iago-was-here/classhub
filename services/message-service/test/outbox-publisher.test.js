@@ -1,7 +1,7 @@
 const assert = require('node:assert/strict');
 const { EventEmitter } = require('node:events');
 const { test } = require('node:test');
-const { OUTBOX_ADVISORY_LOCK_KEY, publishNext, startOutboxPublisher } = require('../src/outbox-publisher');
+const { OUTBOX_ADVISORY_LOCK_KEY, publishNext, startOutboxPublisher } = require('../src/messaging/outbox-publisher');
 
 const silentLog = { log: () => {}, warn: () => {}, error: () => {} };
 
