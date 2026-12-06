@@ -186,6 +186,9 @@
             placeholder="Envie uma mensagem para a turma de Sistemas Distribuídos..."
             autocomplete="off"
           >
+          <button id="btn-announcement-toggle" class="input-icon-btn btn-announcement-toggle" title="Enviar como aviso" aria-pressed="false" hidden>
+            <i class="bi bi-megaphone"></i>
+          </button>
           <button id="chat-send-btn" class="btn-chat-send" title="Enviar mensagem">
             <i class="bi bi-send-fill"></i>
           </button>
@@ -409,7 +412,8 @@
           username: message.author ? `@${message.author}` : '',
           text: message.text,
           time: formatMessageTime(message.createdAt),
-          isOwn: message.authorId === user?.id
+          isOwn: message.authorId === user?.id,
+          isAnnouncement: message.kind === 'announcement'
         }));
       }
 
@@ -438,7 +442,8 @@
               username: notification.data.author ? `@${notification.data.author}` : '',
               text: notification.data.text,
               time: formatMessageTime(notification.data.createdAt),
-              isOwn: notification.data.authorId === user?.id
+              isOwn: notification.data.authorId === user?.id,
+              isAnnouncement: notification.data.kind === 'announcement'
             });
           });
 
@@ -528,11 +533,11 @@
       });
 
       // 5. Mensageria e Envio de Mensagens
-      function appendMessage({ id, name, username, text, time, isOwn = false, isSystem = false }) {
+      function appendMessage({ id, name, username, text, time, isOwn = false, isSystem = false, isAnnouncement = false }) {
         if (id && renderedMessageIds.has(id)) return;
         if (id) renderedMessageIds.add(id);
         const row = document.createElement('div');
-        row.className = `chat-msg-row ${isOwn ? 'msg-own' : ''} ${isSystem ? 'msg-system' : ''}`;
+        row.className = `chat-msg-row ${isOwn ? 'msg-own' : ''} ${isSystem ? 'msg-system' : ''} ${isAnnouncement ? 'msg-announcement' : ''}`;
 
         const initials = (name || 'U').split(' ').map(n => n[0]).filter(Boolean).slice(0, 2).join('').toUpperCase();
         row.innerHTML = '<div class="msg-avatar"></div><div class="msg-body-wrapper"><div class="msg-meta"><span class="msg-author-name"></span><span class="msg-author-username"></span><span class="msg-time"></span></div><div class="msg-bubble"></div></div>';
@@ -541,22 +546,43 @@
         row.querySelector('.msg-author-username').textContent = username || '';
         row.querySelector('.msg-time').textContent = `• ${time}`;
         row.querySelector('.msg-bubble').textContent = text;
+        if (isAnnouncement) {
+          const badge = document.createElement('span');
+          badge.className = 'msg-announcement-badge';
+          badge.innerHTML = '<i class="bi bi-megaphone-fill"></i> Aviso';
+          row.querySelector('.msg-meta').prepend(badge);
+        }
 
         messagesContainer.appendChild(row);
         messagesStream.scrollTop = messagesStream.scrollHeight;
       }
+
+      // Avisos: só professores e admins veem o botão (o Message Service também valida).
+      const announcementToggle = document.getElementById('btn-announcement-toggle');
+      let announcementMode = false;
+      announcementToggle.hidden = user?.role !== 'professor' && user?.role !== 'admin';
+
+      function setAnnouncementMode(enabled) {
+        announcementMode = enabled;
+        announcementToggle.classList.toggle('active', enabled);
+        announcementToggle.setAttribute('aria-pressed', String(enabled));
+      }
+
+      announcementToggle.addEventListener('click', () => setAnnouncementMode(!announcementMode));
 
       async function publishMessage() {
         const text = chatInput.value.trim();
         if (!text || !activeChannel) return;
 
         chatInput.value = '';
+        const kind = announcementMode ? 'announcement' : 'message';
 
         try {
           const data = await apiRequest(`/api/channels/${activeChannel.id}/messages`, {
             method: 'POST',
-            body: JSON.stringify({ text })
+            body: JSON.stringify({ text, kind })
           });
+          setAnnouncementMode(false);
           const message = data.message;
           appendMessage({
             id: message.id,
@@ -564,7 +590,8 @@
             username: message.author ? `@${message.author}` : displayUsername,
             text: message.text,
             time: formatMessageTime(message.createdAt),
-            isOwn: true
+            isOwn: true,
+            isAnnouncement: message.kind === 'announcement'
           });
         } catch (error) {
           chatInput.value = text;

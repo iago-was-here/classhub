@@ -624,6 +624,37 @@ body {
   font-size: 0.84rem;
 }
 
+.msg-announcement .msg-bubble {
+  background: linear-gradient(135deg, rgba(245, 158, 11, 0.14) 0%, rgba(245, 158, 11, 0.06) 100%);
+  border: 1px solid rgba(245, 158, 11, 0.45);
+  color: #fef3c7;
+  font-weight: 500;
+}
+
+.msg-announcement-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  font-size: 0.7rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: #fbbf24;
+  background: rgba(245, 158, 11, 0.12);
+  border: 1px solid rgba(245, 158, 11, 0.4);
+  padding: 1px 8px;
+  border-radius: 9999px;
+}
+
+.btn-announcement-toggle[hidden] {
+  display: none;
+}
+
+.btn-announcement-toggle.active {
+  color: #fbbf24;
+  background-color: rgba(245, 158, 11, 0.15);
+}
+
 /* ==========================================================================
    BARRA DE ENTRADA FLUTUANTE (Estilo Gemini na foto de referência)
    ========================================================================== */
