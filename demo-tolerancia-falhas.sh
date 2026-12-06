@@ -15,7 +15,13 @@ export MSYS_NO_PATHCONV=1
 cd "$(dirname "$0")"
 
 GREEN='\033[0;32m'; CYAN='\033[0;36m'; RED='\033[0;31m'; YELLOW='\033[1;33m'; NC='\033[0m'
-GATEWAY=${GATEWAY:-http://localhost:8080}
+# O gateway (porta 8080) não é mais exposto: tudo passa pelo Caddy em https://$DOMAIN.
+# DOMAIN e ADMIN_SECRET vêm do ambiente ou do .env (lido sem "source", pois hashes bcrypt contêm '$').
+env_from_file() { [ -f .env ] && sed -n "s/^$1=//p" .env | tail -n 1 | tr -d '\r"'"'"; }
+DOMAIN=${DOMAIN:-$(env_from_file DOMAIN)}; DOMAIN=${DOMAIN:-localhost}
+ADMIN_SECRET=${ADMIN_SECRET:-$(env_from_file ADMIN_SECRET)}
+GATEWAY=${GATEWAY:-https://$DOMAIN}
+CURL_TLS=(); [ "$DOMAIN" = "localhost" ] && CURL_TLS=(-k)   # certificado autoassinado do Caddy em localhost
 AUTO=0
 PARTS=()
 for arg in "$@"; do
@@ -27,6 +33,20 @@ title() { echo -e "\n${CYAN}====================================================
 step()  { echo -e "\n${GREEN}>> $*${NC}"; }
 warn()  { echo -e "${RED}$*${NC}"; }
 pause() { [ "$AUTO" = 1 ] && return; read -r -p "   [ENTER] para continuar..."; }
+
+# Só professores criam canais (RBAC): promove o usuário de demo via rota administrativa
+# e faz login de novo, porque o papel vai dentro do JWT.
+promote_to_professor() {
+    local username=$1 password=$2 code
+    [ -z "$ADMIN_SECRET" ] && { warn "ADMIN_SECRET não definido (.env ou ambiente): necessário para promover o usuário de demo a professor."; exit 1; }
+    code=$(curl -s "${CURL_TLS[@]}" -o /dev/null -w '%{http_code}' -X PATCH "$GATEWAY/api/auth/users/$username/role" \
+        -H "x-admin-key: $ADMIN_SECRET" -H 'Content-Type: application/json' -d '{"role":"professor"}')
+    [ "$code" != "200" ] && { warn "Falha ao promover $username a professor (HTTP $code)."; exit 1; }
+    TOKEN=$(curl -s "${CURL_TLS[@]}" -X POST "$GATEWAY/api/auth/check" -H 'Content-Type: application/json' \
+        -d "{\"username\":\"$username\",\"password\":\"$password\"}" \
+        | sed -n 's/.*"token":"\([^"]*\)".*/\1/p')
+    [ -z "$TOKEN" ] && { warn "Falha ao fazer login novamente como $username."; exit 1; }
+}
 
 # Nome do container a partir do IP (o balanceador informa o IP da réplica).
 name_of_ip() {
@@ -51,22 +71,23 @@ wait_healthy() {
 setup() {
     local suffix=$RANDOM$RANDOM
     local body="{\"name\":\"Demo FT\",\"username\":\"ft$suffix\",\"email\":\"ft$suffix@classhub.local\",\"password\":\"senha12345\"}"
-    TOKEN=$(curl -s -X POST "$GATEWAY/api/auth/create_user" -H 'Content-Type: application/json' -d "$body" \
+    TOKEN=$(curl -s "${CURL_TLS[@]}" -X POST "$GATEWAY/api/auth/create_user" -H 'Content-Type: application/json' -d "$body" \
         | sed -n 's/.*"token":"\([^"]*\)".*/\1/p')
     [ -z "$TOKEN" ] && { warn "Falha ao criar usuário. A stack está no ar?"; exit 1; }
-    CHANNEL=$(curl -s -X POST "$GATEWAY/api/channels" -H "Authorization: Bearer $TOKEN" \
+    promote_to_professor "ft$suffix" "senha12345"
+    CHANNEL=$(curl -s "${CURL_TLS[@]}" -X POST "$GATEWAY/api/channels" -H "Authorization: Bearer $TOKEN" \
         -H 'Content-Type: application/json' -d '{"name":"Demo tolerância a falhas","description":"demo"}' \
         | sed -n 's/.*"channel":{"id":"\([^"]*\)".*/\1/p')
     echo "Usuário ft$suffix criado; canal $CHANNEL"
 }
 
 send_message() {
-    curl -s -o /dev/null -w '%{http_code}' -X POST "$GATEWAY/api/channels/$CHANNEL/messages" \
+    curl -s "${CURL_TLS[@]}" -o /dev/null -w '%{http_code}' -X POST "$GATEWAY/api/channels/$CHANNEL/messages" \
         -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' -d "{\"text\":\"$1\"}"
 }
 
 request_channels() {
-    curl -s -o /dev/null -D - "$GATEWAY/api/channels" -H "Authorization: Bearer $TOKEN" \
+    curl -s "${CURL_TLS[@]}" -o /dev/null -D - "$GATEWAY/api/channels" -H "Authorization: Bearer $TOKEN" \
         | tr -d '\r' | awk '/^HTTP/{s=$2} tolower($1)=="x-upstream-instance:"{u=$NF} END{print s" "u}'
 }
 

@@ -8,7 +8,13 @@ export MSYS_NO_PATHCONV=1
 cd "$(dirname "$0")"
 
 GREEN='\033[0;32m'; CYAN='\033[0;36m'; RED='\033[0;31m'; YELLOW='\033[1;33m'; NC='\033[0m'
-GATEWAY=${GATEWAY:-http://localhost:8080}
+# O gateway (porta 8080) não é mais exposto: tudo passa pelo Caddy em https://$DOMAIN.
+# DOMAIN e ADMIN_SECRET vêm do ambiente ou do .env (lido sem "source", pois hashes bcrypt contêm '$').
+env_from_file() { [ -f .env ] && sed -n "s/^$1=//p" .env | tail -n 1 | tr -d '\r"'"'"; }
+DOMAIN=${DOMAIN:-$(env_from_file DOMAIN)}; DOMAIN=${DOMAIN:-localhost}
+ADMIN_SECRET=${ADMIN_SECRET:-$(env_from_file ADMIN_SECRET)}
+GATEWAY=${GATEWAY:-https://$DOMAIN}
+CURL_TLS=(); [ "$DOMAIN" = "localhost" ] && CURL_TLS=(-k)   # certificado autoassinado do Caddy em localhost
 AUTO=0
 [ "$1" = "--auto" ] && AUTO=1
 
@@ -16,6 +22,20 @@ title() { echo -e "\n${CYAN}====================================================
 step()  { echo -e "\n${GREEN}>> $*${NC}"; }
 warn()  { echo -e "${RED}$*${NC}"; }
 pause() { [ "$AUTO" = 1 ] && return; read -r -p "   [ENTER] para continuar..."; }
+
+# Só professores criam canais (RBAC): promove o usuário de demo via rota administrativa
+# e faz login de novo, porque o papel vai dentro do JWT.
+promote_to_professor() {
+    local username=$1 password=$2 code
+    [ -z "$ADMIN_SECRET" ] && { warn "ADMIN_SECRET não definido (.env ou ambiente): necessário para promover o usuário de demo a professor."; exit 1; }
+    code=$(curl -s "${CURL_TLS[@]}" -o /dev/null -w '%{http_code}' -X PATCH "$GATEWAY/api/auth/users/$username/role" \
+        -H "x-admin-key: $ADMIN_SECRET" -H 'Content-Type: application/json' -d '{"role":"professor"}')
+    [ "$code" != "200" ] && { warn "Falha ao promover $username a professor (HTTP $code)."; exit 1; }
+    TOKEN=$(curl -s "${CURL_TLS[@]}" -X POST "$GATEWAY/api/auth/check" -H 'Content-Type: application/json' \
+        -d "{\"username\":\"$username\",\"password\":\"$password\"}" \
+        | sed -n 's/.*"token":"\([^"]*\)".*/\1/p')
+    [ -z "$TOKEN" ] && { warn "Falha ao fazer login novamente como $username."; exit 1; }
+}
 
 NODES=(message-1 message-2 message-3)
 
@@ -96,18 +116,19 @@ pause
 title "2) PUBLICAÇÃO DO OUTBOX APENAS PELO LÍDER"
 suffix=$RANDOM$RANDOM
 body="{\"name\":\"Demo Bully\",\"username\":\"bully$suffix\",\"email\":\"bully$suffix@classhub.local\",\"password\":\"senha12345\"}"
-TOKEN=$(curl -s -X POST "$GATEWAY/api/auth/create_user" -H 'Content-Type: application/json' -d "$body" \
+TOKEN=$(curl -s "${CURL_TLS[@]}" -X POST "$GATEWAY/api/auth/create_user" -H 'Content-Type: application/json' -d "$body" \
     | sed -n 's/.*"token":"\([^"]*\)".*/\1/p')
 [ -z "$TOKEN" ] && { warn "Falha ao criar usuário via gateway ($GATEWAY)."; exit 1; }
+promote_to_professor "bully$suffix" "senha12345"
 
-CHANNEL=$(curl -s -X POST "$GATEWAY/api/channels" -H "Authorization: Bearer $TOKEN" \
+CHANNEL=$(curl -s "${CURL_TLS[@]}" -X POST "$GATEWAY/api/channels" -H "Authorization: Bearer $TOKEN" \
     -H 'Content-Type: application/json' -d '{"name":"Demo Eleicao Bully","description":"demo"}' \
     | sed -n 's/.*"channel":{"id":"\([^"]*\)".*/\1/p')
 [ -z "$CHANNEL" ] && { warn "Falha ao criar canal."; exit 1; }
 
 before_send=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 step "Enviando mensagem 1 via Gateway..."
-MSG1=$(curl -s -X POST "$GATEWAY/api/channels/$CHANNEL/messages" \
+MSG1=$(curl -s "${CURL_TLS[@]}" -X POST "$GATEWAY/api/channels/$CHANNEL/messages" \
     -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
     -d '{"text":"Mensagem antes da queda do lider"}')
 echo "   Resposta: $MSG1"
@@ -150,10 +171,10 @@ pause
 title "4) CONTINUIDADE DO OUTBOX SEM DUPLICIDADE"
 after_failover=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 step "Enviando duas novas mensagens com $LEADER fora do ar..."
-curl -s -o /dev/null -w '   Mensagem 2 -> HTTP %{http_code}\n' -X POST "$GATEWAY/api/channels/$CHANNEL/messages" \
+curl -s "${CURL_TLS[@]}" -o /dev/null -w '   Mensagem 2 -> HTTP %{http_code}\n' -X POST "$GATEWAY/api/channels/$CHANNEL/messages" \
     -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
     -d '{"text":"Mensagem 2 apos failover"}'
-curl -s -o /dev/null -w '   Mensagem 3 -> HTTP %{http_code}\n' -X POST "$GATEWAY/api/channels/$CHANNEL/messages" \
+curl -s "${CURL_TLS[@]}" -o /dev/null -w '   Mensagem 3 -> HTTP %{http_code}\n' -X POST "$GATEWAY/api/channels/$CHANNEL/messages" \
     -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
     -d '{"text":"Mensagem 3 apos failover"}'
 

@@ -1,3 +1,15 @@
+# Tolerância a falhas:
+# - message-service e notification-service rodam com várias réplicas atrás do
+#   balanceador "lb" (nginx), que desvia o tráfego de réplicas fora do ar;
+# - todos os serviços da aplicação têm política de reinício (restart) e os de
+#   backend têm healthcheck; o "autoheal" reinicia containers marcados como
+#   unhealthy (o Docker sozinho só reinicia containers que encerram);
+# - as aplicações acessam o banco pelo nome "db-primary", um apelido de rede que
+#   o script scripts/db-failover.sh move para a réplica quando ela é promovida.
+#
+# Exposição de portas: só o Caddy (80/443) fica acessível de fora. Os demais
+# serviços usam "expose" (rede interna) ou portas ligadas a 127.0.0.1.
+
 x-db-env: &db-env
   DB_HOST: db-primary
   DB_PORT: 5432
@@ -146,8 +158,11 @@ services:
       RABBITMQ_HOST: rabbitmq
       RABBITMQ_PORT: 5672
       AUTH_URL: http://auth-service:8081/api/auth/validate
+      # No servidor, defina no .env: WS_ALLOWED_ORIGINS=https://<DOMAIN>
       WS_ALLOWED_ORIGINS: ${WS_ALLOWED_ORIGINS:-https://localhost,http://localhost:3000,http://127.0.0.1:3000}
+      # Usado só pela demo de reentrega (atraso antes do ack). 0 = desligado.
       NOTIFICATION_PROCESSING_DELAY_MS: ${NOTIFICATION_PROCESSING_DELAY_MS:-0}
+      # Demo da DLQ: mensagens com este texto falham sempre e vão para a DLQ.
       NOTIFICATION_FAIL_ON_TEXT: ${NOTIFICATION_FAIL_ON_TEXT:-#falha-simulada}
       NOTIFICATION_MAX_ATTEMPTS: 3
     depends_on:
@@ -164,6 +179,7 @@ services:
       retries: 3
       start_period: 15s
 
+  # Balanceador de carga entre as réplicas (ver lb/nginx.conf).
   lb:
     image: nginx:1.28-alpine
     container_name: lb
@@ -179,6 +195,9 @@ services:
       - message-3
       - notification-service
 
+  # Proxy HTTPS e único ponto de entrada externo (ver proxy/Caddyfile).
+  # Com DOMAIN=<seu domínio> no .env o Caddy obtém certificado Let's Encrypt;
+  # com DOMAIN=localhost usa um certificado autoassinado.
   caddy:
     image: caddy:2-alpine
     container_name: caddy
@@ -200,6 +219,8 @@ services:
       - lb
       - dozzle
 
+  # Monitoramento leve: logs e uso de CPU/memória de cada container em tempo real.
+  # Local: http://localhost:9999/monitor  |  Servidor: https://<DOMAIN>/monitor (com senha, via Caddy)
   dozzle:
     image: amir20/dozzle:latest
     container_name: dozzle
@@ -212,6 +233,7 @@ services:
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro
 
+  # Reinicia containers com label autoheal=true que ficarem "unhealthy".
   autoheal:
     image: willfarrell/autoheal:latest
     container_name: autoheal

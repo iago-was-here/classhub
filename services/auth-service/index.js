@@ -79,6 +79,30 @@ function createToken(user) {
     );
 }
 
+// Hashes legados (antes da migração para bcrypt) usam o formato "<salt hex>:<scrypt hex 64 bytes>"
+function isLegacyScryptHash(storedHash) {
+    return typeof storedHash === 'string' && /^[0-9a-f]+:[0-9a-f]{128}$/i.test(storedHash);
+}
+
+function legacyScryptMatches(password, storedHash) {
+    const [salt, passwordHash] = storedHash.split(':');
+    const calculatedHash = crypto.scryptSync(password, salt, 64);
+    const expectedHash = Buffer.from(passwordHash, 'hex');
+    return calculatedHash.length === expectedHash.length && crypto.timingSafeEqual(calculatedHash, expectedHash);
+}
+
+// Verifica a senha contra bcrypt ou contra o hash scrypt legado.
+// Retorna { valid, legacy } para que o login possa regravar hashes antigos como bcrypt.
+async function verifyPassword(password, storedHash) {
+    if (typeof storedHash !== 'string' || !storedHash) {
+        return { valid: false, legacy: false };
+    }
+    if (isLegacyScryptHash(storedHash)) {
+        return { valid: legacyScryptMatches(password, storedHash), legacy: true };
+    }
+    return { valid: await bcrypt.compare(password, storedHash), legacy: false };
+}
+
 function validPassword(password) {
     return typeof password === 'string' && password.length >= 8;
 }
@@ -135,8 +159,24 @@ async function check(req, res) {
     );
     const user = result.rows[0];
 
-    if (!user || !(await bcrypt.compare(password, user.password_hash))) {
+    const verification = user ? await verifyPassword(password, user.password_hash) : { valid: false };
+    if (!verification.valid) {
         return res.status(401).json({ valid: false, error: 'Nome de usuário ou senha inválidos' });
+    }
+
+    if (verification.legacy) {
+        // Migração transparente: regrava o hash scrypt legado como bcrypt no primeiro login bem-sucedido.
+        // A condição no password_hash evita sobrescrever uma senha trocada em paralelo (ex.: reset).
+        try {
+            const newHash = await bcrypt.hash(password, BCRYPT_ROUNDS);
+            await poolPrimary.query(
+                'UPDATE users SET password_hash = $1, updated_at = NOW() WHERE id = $2 AND password_hash = $3',
+                [newHash, user.id, user.password_hash]
+            );
+        } catch (error) {
+            // Falha na regravação não impede o login; tentará de novo no próximo acesso
+            console.error('[Auth Service] Falha ao migrar hash legado para bcrypt:', error.message);
+        }
     }
 
     return res.status(200).json({ valid: true, user: publicUser(user), token: createToken(user) });

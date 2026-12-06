@@ -135,17 +135,18 @@ for (const [pathPrefix, targetUrl] of Object.entries(routes)) {
     }));
 }
 
+// Proxy WebSocket SEM `ws: true` e SEM `app.use(wsProxy)`: com `ws: true` a biblioteca se inscreve
+// sozinha no evento 'upgrade' do servidor e repassa o handshake em paralelo à verificação de ticket
+// abaixo (condição de corrida). Assim, o único caminho de upgrade é o handler de ticket, que chama
+// `wsProxy.upgrade(...)` explicitamente após validar Origin e consumir o ticket.
 const wsProxy = createProxyMiddleware({
     pathFilter: '/ws',
     target: NOTIFICATION_SERVICE_URL,
     changeOrigin: true,
-    ws: true,
     on: {
         error: handleProxyError(NOTIFICATION_SERVICE_URL)
     }
 });
-
-app.use(wsProxy);
 
 app.get('/health', (req, res) => {
     res.status(200).json({ status: 'Gateway OK' });

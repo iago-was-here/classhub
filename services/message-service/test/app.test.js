@@ -15,8 +15,9 @@ before(async () => {
         log: { log: () => {}, warn: () => {}, error: () => {} },
         authClient: {
             async validateToken(token) {
-                if (token === 'valid-token') return { id: 'user-123' };
-                if (token === 'other-token') return { id: 'other-user' };
+                if (token === 'valid-token') return { id: 'user-123', role: 'professor' };
+                if (token === 'other-token') return { id: 'other-user', role: 'aluno' };
+                if (token === 'student-token') return { id: 'student-1', role: 'aluno' };
                 return null;
             }
         },
@@ -128,6 +129,19 @@ test('creates discoverable channels and supports idempotent subscriptions', asyn
     });
     assert.equal(subscribed.status, 201);
     assert.deepEqual(await subscribed.json(), { success: true, subscribed: true });
+});
+
+test('forbids students from creating channels', async () => {
+    const response = await fetch(`${baseUrl}/api/channels`, {
+        method: 'POST',
+        headers: {
+            'Content-Type': 'application/json',
+            Authorization: 'Bearer student-token'
+        },
+        body: JSON.stringify({ name: 'Canal de aluno', description: 'Não deveria ser criado' })
+    });
+    assert.equal(response.status, 403);
+    assert.equal((await response.json()).success, false);
 });
 
 test('requires a valid channel id for legacy message routes', async () => {
