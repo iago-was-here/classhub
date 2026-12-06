@@ -1,0 +1,62 @@
+/**
+ * Casos de uso de mensagens: envio (com relógio de Lamport e propagação aos
+ * pares), leitura do histórico e sincronização do relógio vinda de outra instância.
+ */
+const { ValidationError } = require('../domain/errors');
+const { parseLamportTimestamp } = require('../distributed/lamport-clock');
+
+function createMessageService({ repository, lamportClock, peerNotifier, instanceId, log = console }) {
+    return {
+        async sendMessage({ user, channelId, text }) {
+            const lamportTimestamp = lamportClock.tick();
+            // A mensagem e o evento do outbox são gravados na mesma transação.
+            const message = await repository.create({
+                channelId,
+                authorId: user.id,
+                text,
+                lamportTimestamp,
+                instanceId
+            });
+            log.log(`[Message ${instanceId}] Mensagem ${message.id} enviada | lamport=${lamportTimestamp}`);
+            await peerNotifier.notifyMessageSent(message, { lamportTimestamp });
+            return { message, lamportTimestamp };
+        },
+
+        listMessages({ user, channelId, limit, before }) {
+            return repository.list({ channelId, userId: user.id, limit, before });
+        },
+
+        currentClock() {
+            return { instanceId, lamportTimestamp: lamportClock.current() };
+        },
+
+        /**
+         * Regra de recebimento de Lamport: local = max(local, recebido) + 1.
+         * Mensagens da própria instância não alteram o relógio.
+         */
+        receivePeerMessage({ rawTimestamp, senderInstance = 'unknown', messageId = 'sync' }) {
+            const receivedTimestamp = parseLamportTimestamp(rawTimestamp);
+            if (receivedTimestamp === null) {
+                throw new ValidationError('Timestamp lógico de Lamport inválido ou ausente');
+            }
+
+            if (senderInstance === instanceId) {
+                return { success: true, instanceId, lamportTimestamp: lamportClock.current() };
+            }
+
+            const updatedTimestamp = lamportClock.receive(receivedTimestamp);
+            log.log(
+                `[Message ${instanceId}] Mensagem ${messageId} recebida de ${senderInstance} | lamport_recebido=${receivedTimestamp} -> lamport_local=${updatedTimestamp}`
+            );
+            return {
+                success: true,
+                instanceId,
+                senderInstance,
+                receivedTimestamp,
+                lamportTimestamp: updatedTimestamp
+            };
+        }
+    };
+}
+
+module.exports = { createMessageService };
