@@ -7,6 +7,11 @@ function delay(milliseconds) {
 }
 
 function sendConfirmed(channel, event) {
+    const metadata = event.payload?.metadata;
+    const headers = {};
+    if (metadata?.lamportTimestamp != null) headers['x-lamport-timestamp'] = metadata.lamportTimestamp;
+    if (metadata?.instanceId) headers['x-instance-id'] = metadata.instanceId;
+
     return new Promise((resolve, reject) => {
         channel.sendToQueue(
             QUEUE_NAME,
@@ -15,7 +20,8 @@ function sendConfirmed(channel, event) {
                 persistent: true,
                 contentType: 'application/json',
                 messageId: event.id,
-                timestamp: Date.now()
+                timestamp: Date.now(),
+                headers
             },
             (error) => error ? reject(error) : resolve()
         );

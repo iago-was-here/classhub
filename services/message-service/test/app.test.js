@@ -11,6 +11,8 @@ let listed;
 
 before(async () => {
     const app = createApp({
+        instanceId: 'message-1',
+        log: { log: () => {}, warn: () => {}, error: () => {} },
         authClient: {
             async validateToken(token) {
                 if (token === 'valid-token') return { id: 'user-123' };
@@ -56,8 +58,19 @@ test('persists an authenticated message and accepts the legacy body token', asyn
     });
 
     assert.equal(response.status, 201);
-    assert.deepEqual(created, { channelId: CHANNEL_ID, authorId: 'user-123', text: 'Olá turma' });
-    assert.equal((await response.json()).message.id, 'message-123');
+    assert.deepEqual(created, {
+        channelId: CHANNEL_ID,
+        authorId: 'user-123',
+        text: 'Olá turma',
+        lamportTimestamp: 1,
+        instanceId: 'message-1'
+    });
+    const body = await response.json();
+    assert.equal(body.message.id, 'message-123');
+    assert.equal(body.message.lamportTimestamp, 1);
+    assert.equal(body.message.instanceId, 'message-1');
+    assert.equal(response.headers.get('x-lamport-timestamp'), '1');
+    assert.equal(response.headers.get('x-instance-id'), 'message-1');
 });
 
 test('rejects invalid tokens and malformed message content', async () => {
@@ -145,4 +158,29 @@ test('reports database readiness', async () => {
     const response = await fetch(`${baseUrl}/health`);
     assert.equal(response.status, 200);
     assert.deepEqual(await response.json(), { status: 'ok' });
+});
+
+test('updates local Lamport clock when receiving message from another instance', async () => {
+    const before = await (await fetch(`${baseUrl}/internal/clock`)).json();
+    const receivedTimestamp = before.lamportTimestamp + 10;
+
+    const response = await fetch(`${baseUrl}/internal/messages`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+            message: { id: 'msg-remote' },
+            metadata: { instanceId: 'message-2', lamportTimestamp: receivedTimestamp }
+        })
+    });
+
+    assert.equal(response.status, 200);
+    const body = await response.json();
+    assert.equal(body.lamportTimestamp, receivedTimestamp + 1);
+
+    const invalid = await fetch(`${baseUrl}/internal/messages`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ metadata: { instanceId: 'message-2', lamportTimestamp: -1 } })
+    });
+    assert.equal(invalid.status, 400);
 });
