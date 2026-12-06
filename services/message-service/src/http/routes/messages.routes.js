@@ -1,5 +1,5 @@
 const express = require('express');
-const { parsePagination } = require('../../domain/validation');
+const { parseMessageKindFilter, parsePagination, validateMessageKind } = require('../../domain/validation');
 const { requireChannelId, requireMessageText } = require('../middleware/validate');
 
 function createMessagesRouter({ messageService, authenticate, useCase, instanceId }) {
@@ -14,7 +14,8 @@ function createMessagesRouter({ messageService, authenticate, useCase, instanceI
             const { message, lamportTimestamp } = await messageService.sendMessage({
                 user: req.user,
                 channelId: req.channelId,
-                text: req.messageText
+                text: req.messageText,
+                kind: validateMessageKind(req.body?.kind)
             });
             res.set('X-Instance-Id', instanceId);
             res.set('X-Lamport-Timestamp', String(lamportTimestamp));
@@ -31,7 +32,8 @@ function createMessagesRouter({ messageService, authenticate, useCase, instanceI
                 user: req.user,
                 channelId: req.channelId,
                 limit,
-                before
+                before,
+                kind: parseMessageKindFilter(req.query.kind)
             });
             return res.status(200).json({ success: true, messages });
         })

@@ -2,18 +2,24 @@
  * Casos de uso de mensagens: envio (com relógio de Lamport e propagação aos
  * pares), leitura do histórico e sincronização do relógio vinda de outra instância.
  */
-const { ValidationError } = require('../domain/errors');
+const { ForbiddenError, ValidationError } = require('../domain/errors');
+const { canPostAnnouncement } = require('../domain/roles');
 const { parseLamportTimestamp } = require('../distributed/lamport-clock');
 
 function createMessageService({ repository, lamportClock, peerNotifier, instanceId, log = console }) {
     return {
-        async sendMessage({ user, channelId, text }) {
+        async sendMessage({ user, channelId, text, kind = 'message' }) {
+            // RBAC antes de avançar o relógio ou tocar no banco.
+            if (kind === 'announcement' && !canPostAnnouncement(user)) {
+                throw new ForbiddenError('Apenas professores podem publicar avisos');
+            }
             const lamportTimestamp = lamportClock.tick();
             // A mensagem e o evento do outbox são gravados na mesma transação.
             const message = await repository.create({
                 channelId,
                 authorId: user.id,
                 text,
+                kind,
                 lamportTimestamp,
                 instanceId
             });
@@ -22,8 +28,8 @@ function createMessageService({ repository, lamportClock, peerNotifier, instance
             return { message, lamportTimestamp };
         },
 
-        listMessages({ user, channelId, limit, before }) {
-            return repository.list({ channelId, userId: user.id, limit, before });
+        listMessages({ user, channelId, limit, before, kind = null }) {
+            return repository.list({ channelId, userId: user.id, limit, before, kind });
         },
 
         currentClock() {

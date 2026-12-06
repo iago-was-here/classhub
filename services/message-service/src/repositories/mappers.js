@@ -6,6 +6,7 @@ function mapMessage(row) {
         authorId: row.user_id,
         author: row.author || null,
         text: row.text,
+        kind: row.kind || 'message',
         lamportTimestamp: row.lamport_timestamp != null ? Number(row.lamport_timestamp) : null,
         instanceId: row.instance_id || null,
         createdAt: row.created_at

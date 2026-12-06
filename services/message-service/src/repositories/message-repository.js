@@ -24,14 +24,14 @@ function createMessageRepository(pool, { readPool = pool, log = console } = {}) 
          * Transactional outbox: a mensagem e o evento message.created.v1 são
          * gravados na mesma transação; o outbox-publisher (só no líder) publica depois.
          */
-        create({ channelId, authorId, text, lamportTimestamp = null, instanceId = null }) {
+        create({ channelId, authorId, text, kind = 'message', lamportTimestamp = null, instanceId = null }) {
             return withTransaction(pool, async (client) => {
                 await assertChannelMembership(client, channelId, authorId);
                 const result = await client.query(
-                    `INSERT INTO messages (channel_id, user_id, text, lamport_timestamp, instance_id)
-                     VALUES ($1, $2, $3, $4, $5)
-                     RETURNING id, channel_id, user_id, text, lamport_timestamp, instance_id, created_at`,
-                    [channelId, authorId, text, lamportTimestamp, instanceId]
+                    `INSERT INTO messages (channel_id, user_id, text, kind, lamport_timestamp, instance_id)
+                     VALUES ($1, $2, $3, $4, $5, $6)
+                     RETURNING id, channel_id, user_id, text, kind, lamport_timestamp, instance_id, created_at`,
+                    [channelId, authorId, text, kind, lamportTimestamp, instanceId]
                 );
                 const row = result.rows[0];
                 const author = await client.query('SELECT username FROM users WHERE id = $1', [authorId]);
@@ -47,21 +47,22 @@ function createMessageRepository(pool, { readPool = pool, log = console } = {}) 
             });
         },
 
-        async list({ channelId, userId, limit, before }) {
+        async list({ channelId, userId, limit, before, kind = null }) {
             // Inscrição verificada no primário (consistência forte): quem acabou de
             // entrar no canal já pode ler e quem saiu perde o acesso na hora.
             await assertChannelMembership(pool, channelId, userId);
             // Histórico lido na réplica (consistência eventual).
             const result = await queryForRead(
-                `SELECT m.id, m.user_id, u.username AS author, m.text,
+                `SELECT m.id, m.user_id, u.username AS author, m.text, m.kind,
                         m.lamport_timestamp, m.instance_id, m.created_at
                  FROM messages m
                  JOIN users u ON u.id = m.user_id
                  WHERE m.channel_id = $1
                    AND ($3::timestamptz IS NULL OR m.created_at < $3)
+                   AND ($4::varchar IS NULL OR m.kind = $4)
                  ORDER BY m.created_at DESC, m.id DESC
                  LIMIT $2`,
-                [channelId, limit, before || null]
+                [channelId, limit, before || null, kind]
             );
             return result.rows.map(mapMessage).reverse();
         }
