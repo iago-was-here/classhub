@@ -11,4 +11,9 @@ function toPublicUser(user) {
     };
 }
 
-module.exports = { toPublicUser };
+/** Visão da página de administração: dados públicos + data de cadastro. */
+function toAdminUser(user) {
+    return { ...toPublicUser(user), createdAt: user.created_at || null };
+}
+
+module.exports = { toPublicUser, toAdminUser };

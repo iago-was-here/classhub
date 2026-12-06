@@ -29,7 +29,7 @@ function createRequireAdmin({ adminSecret, tokenService }) {
 
     return function requireAdmin(req, res, next) {
         if (!isAdmin(req)) {
-            throw new ForbiddenError('Acesso negado: apenas administradores podem alterar papéis de usuário');
+            throw new ForbiddenError('Acesso negado: apenas administradores podem gerenciar usuários');
         }
         next();
     };

@@ -7,6 +7,9 @@ const { ValidationError } = require('./errors');
 const { isValidRole } = require('./roles');
 
 const MIN_PASSWORD_LENGTH = 8;
+const MAX_SEARCH_LENGTH = 100;
+const DEFAULT_USERS_PAGE_SIZE = 20;
+const MAX_USERS_PAGE_SIZE = 100;
 
 function trimmed(value) {
     return typeof value === 'string' ? value.trim() : '';
@@ -51,6 +54,35 @@ function parseRoleChange(params = {}, body = {}) {
     return { username, role };
 }
 
+function parseInteger(value, fallback) {
+    if (value === undefined || value === '') return fallback;
+    const parsed = Number(value);
+    return Number.isInteger(parsed) ? parsed : NaN;
+}
+
+/** Filtros da listagem administrativa de usuários (GET /api/auth/users). */
+function parseUserListQuery(query = {}) {
+    const search = trimmed(query.search);
+    const role = trimmed(query.role).toLowerCase();
+    const limit = parseInteger(query.limit, DEFAULT_USERS_PAGE_SIZE);
+    const offset = parseInteger(query.offset, 0);
+    if (search.length > MAX_SEARCH_LENGTH) {
+        throw new ValidationError(`A busca deve ter no máximo ${MAX_SEARCH_LENGTH} caracteres`);
+    }
+    if (role && !isValidRole(role)) {
+        throw new ValidationError("Filtro de papel inválido (use 'aluno', 'professor' ou 'admin')");
+    }
+    if (!Number.isInteger(limit) || !Number.isInteger(offset) || offset < 0) {
+        throw new ValidationError('Paginação inválida');
+    }
+    return {
+        search: search || null,
+        role: role || null,
+        limit: Math.min(Math.max(limit, 1), MAX_USERS_PAGE_SIZE),
+        offset
+    };
+}
+
 function parseRecoveryRequest(body = {}) {
     const email = normalizeEmail(body.email);
     if (!email) {
@@ -78,6 +110,7 @@ module.exports = {
     parseCredentials,
     parseRegistration,
     parseRoleChange,
+    parseUserListQuery,
     parseRecoveryRequest,
     parsePasswordReset
 };

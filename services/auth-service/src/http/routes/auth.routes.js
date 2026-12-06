@@ -8,6 +8,7 @@ const {
     parseCredentials,
     parseRegistration,
     parseRoleChange,
+    parseUserListQuery,
     parseRecoveryRequest,
     parsePasswordReset
 } = require('../../domain/validation');
@@ -37,6 +38,11 @@ function createAuthRouter({ authService, passwordResetService, userRoleService, 
     router.post('/api/auth/create_user', async (req, res) => {
         const session = await authService.register(parseRegistration(req.body));
         return res.status(201).json(session);
+    });
+
+    router.get('/api/auth/users', requireAdmin, async (req, res) => {
+        const { users, total } = await userRoleService.listUsers(parseUserListQuery(req.query));
+        return res.status(200).json({ success: true, users, total });
     });
 
     router.patch('/api/auth/users/:username/role', requireAdmin, async (req, res) => {

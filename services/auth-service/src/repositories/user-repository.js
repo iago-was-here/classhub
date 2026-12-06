@@ -51,6 +51,25 @@ function createUserRepository(pool) {
             return result.rowCount > 0;
         },
 
+        /** Listagem administrativa com busca (nome, username, email) e filtro de papel. */
+        async listUsers({ search = null, role = null, limit, offset }) {
+            const pattern = search ? `%${search.replace(/[\\%_]/g, '\\$&')}%` : null;
+            const filters = `($1::text IS NULL OR name ILIKE $1 OR username ILIKE $1 OR email ILIKE $1)
+                   AND ($2::text IS NULL OR role = $2)`;
+            const [page, count] = await Promise.all([
+                pool.query(
+                    `SELECT ${PUBLIC_COLUMNS}, created_at
+                     FROM users
+                     WHERE ${filters}
+                     ORDER BY created_at DESC, username
+                     LIMIT $3 OFFSET $4`,
+                    [pattern, role, limit, offset]
+                ),
+                pool.query(`SELECT COUNT(*)::integer AS total FROM users WHERE ${filters}`, [pattern, role])
+            ]);
+            return { users: page.rows, total: count.rows[0].total };
+        },
+
         async updateRole(username, role) {
             const result = await pool.query(
                 `UPDATE users
