@@ -122,3 +122,44 @@ test('retries failed events and dead-letters them after the last attempt', async
     assert.deepEqual(broker.requeues, []);
     await stop();
 });
+
+test('dead-letters events that do not match message.created.v1 without calling onEvent', async () => {
+    const broker = createFakeBroker();
+    let called = false;
+    const stop = startWorkQueueConsumer({
+        url: 'amqp://test',
+        connect: broker.connect,
+        onEvent: async () => { called = true; },
+        retryDelayMs: 1,
+        log: silentLog
+    });
+    await broker.ready;
+
+    await broker.deliver(message({ eventId: 'event-3', type: 'other.v1', data: {} }));
+    assert.equal(called, false);
+    assert.equal(broker.published[0].queue, DEAD_LETTER_QUEUE);
+    assert.equal(broker.published[0].options.headers['x-dead-letter-reason'], 'evento incompatível com message.created.v1');
+    assert.equal(broker.published[0].options.persistent, true);
+    await stop();
+});
+
+test('passes the redelivered flag and attempt count to onEvent', async () => {
+    const broker = createFakeBroker();
+    const calls = [];
+    const stop = startWorkQueueConsumer({
+        url: 'amqp://test',
+        connect: broker.connect,
+        onEvent: async (event, meta) => calls.push(meta),
+        log: silentLog
+    });
+    await broker.ready;
+
+    const event = {
+        eventId: 'event-4',
+        type: 'message.created.v1',
+        data: { id: 'message-4', channelId: 'channel-1', authorId: 'user-1', text: 'Olá' }
+    };
+    await broker.deliver({ ...message(event), fields: { redelivered: true }, properties: { headers: { 'x-attempts': 1 } } });
+    assert.deepEqual(calls, [{ redelivered: true, attempts: 2 }]);
+    await stop();
+});
