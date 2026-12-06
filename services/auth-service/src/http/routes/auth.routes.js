@@ -46,7 +46,10 @@ function createAuthRouter({ authService, passwordResetService, userRoleService, 
     });
 
     router.patch('/api/auth/users/:username/role', requireAdmin, async (req, res) => {
-        const user = await userRoleService.changeRole(parseRoleChange(req.params, req.body));
+        const user = await userRoleService.changeRole({
+            ...parseRoleChange(req.params, req.body),
+            actor: req.adminActor
+        });
         return res.status(200).json({ success: true, user });
     });
 

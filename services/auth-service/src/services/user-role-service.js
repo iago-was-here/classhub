@@ -2,7 +2,7 @@
  * Gerência de usuários pela administração: listagem e alteração de papel
  * (restritas a administradores na camada HTTP).
  */
-const { NotFoundError } = require('../domain/errors');
+const { ConflictError, NotFoundError } = require('../domain/errors');
 const { toAdminUser, toPublicUser } = require('../domain/user');
 
 function createUserRoleService({ users }) {
@@ -12,7 +12,14 @@ function createUserRoleService({ users }) {
             return { users: rows.map(toAdminUser), total };
         },
 
-        async changeRole({ username, role }) {
+        /**
+         * `actor` é o admin autenticado por JWT (ausente com x-admin-key). Ele não
+         * pode remover o próprio papel de admin, para não perder o acesso.
+         */
+        async changeRole({ username, role, actor = null }) {
+            if (actor?.username === username && role !== 'admin') {
+                throw new ConflictError('Você não pode remover o seu próprio papel de administrador');
+            }
             const user = await users.updateRole(username, role);
             if (!user) {
                 throw new NotFoundError('Usuário não encontrado');

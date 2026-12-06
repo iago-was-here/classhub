@@ -18,19 +18,26 @@ function bearerToken(authorizationHeader = '') {
     return match ? match[1].trim() : null;
 }
 
+/**
+ * Em caso de sucesso, `req.adminActor` recebe o admin autenticado por JWT
+ * ({ id, username }) ou null quando a chamada usou x-admin-key.
+ */
 function createRequireAdmin({ adminSecret, tokenService }) {
-    function isAdmin(req) {
+    function resolveAdmin(req) {
         if (matchesAdminSecret(req.headers['x-admin-key'], adminSecret)) {
-            return true;
+            return { actor: null };
         }
         const token = bearerToken(req.headers.authorization);
-        return Boolean(token) && tokenService.verify(token)?.role === 'admin';
+        const claims = token ? tokenService.verify(token) : null;
+        return claims?.role === 'admin' ? { actor: { id: claims.sub, username: claims.username } } : null;
     }
 
     return function requireAdmin(req, res, next) {
-        if (!isAdmin(req)) {
+        const admin = resolveAdmin(req);
+        if (!admin) {
             throw new ForbiddenError('Acesso negado: apenas administradores podem gerenciar usuários');
         }
+        req.adminActor = admin.actor;
         next();
     };
 }
