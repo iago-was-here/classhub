@@ -15,7 +15,18 @@ export MSYS_NO_PATHCONV=1
 cd "$(dirname "$0")"
 
 GREEN='\033[0;32m'; CYAN='\033[0;36m'; RED='\033[0;31m'; YELLOW='\033[1;33m'; NC='\033[0m'
-GATEWAY=${GATEWAY:-http://localhost:8080}
+# Gateway e frontend só ficam expostos pelo Caddy (HTTPS). Usa o DOMAIN do .env (localhost na demo local).
+DOMAIN=${DOMAIN:-$(sed -n 's/^DOMAIN=//p' .env 2>/dev/null)}
+GATEWAY=${GATEWAY:-https://${DOMAIN:-localhost}}
+
+# Cadastro público cria apenas "aluno"; criar canal exige "professor".
+# Promove o usuário direto no banco primário e faz login de novo para obter um JWT com o papel.
+promote_professor() {
+    docker exec postgres-primary psql -U postgres -d communication -qtAc \
+        "UPDATE users SET role = 'professor' WHERE username = '$1'" >/dev/null || return 1
+    curl -sk -X POST "$GATEWAY/api/auth/check" -H 'Content-Type: application/json' \
+        -d "{\"username\":\"$1\",\"password\":\"$2\"}" | sed -n 's/.*"token":"\([^"]*\)".*/\1/p'
+}
 AUTO=0
 PARTS=()
 for arg in "$@"; do
@@ -51,22 +62,24 @@ wait_healthy() {
 setup() {
     local suffix=$RANDOM$RANDOM
     local body="{\"name\":\"Demo FT\",\"username\":\"ft$suffix\",\"email\":\"ft$suffix@classhub.local\",\"password\":\"senha12345\"}"
-    TOKEN=$(curl -s -X POST "$GATEWAY/api/auth/create_user" -H 'Content-Type: application/json' -d "$body" \
+    TOKEN=$(curl -sk -X POST "$GATEWAY/api/auth/create_user" -H 'Content-Type: application/json' -d "$body" \
         | sed -n 's/.*"token":"\([^"]*\)".*/\1/p')
     [ -z "$TOKEN" ] && { warn "Falha ao criar usuário. A stack está no ar?"; exit 1; }
-    CHANNEL=$(curl -s -X POST "$GATEWAY/api/channels" -H "Authorization: Bearer $TOKEN" \
+    TOKEN=$(promote_professor "ft$suffix" senha12345)
+    [ -z "$TOKEN" ] && { warn "Falha ao promover o usuário a professor."; exit 1; }
+    CHANNEL=$(curl -sk -X POST "$GATEWAY/api/channels" -H "Authorization: Bearer $TOKEN" \
         -H 'Content-Type: application/json' -d '{"name":"Demo tolerância a falhas","description":"demo"}' \
         | sed -n 's/.*"channel":{"id":"\([^"]*\)".*/\1/p')
     echo "Usuário ft$suffix criado; canal $CHANNEL"
 }
 
 send_message() {
-    curl -s -o /dev/null -w '%{http_code}' -X POST "$GATEWAY/api/channels/$CHANNEL/messages" \
+    curl -sk -o /dev/null -w '%{http_code}' -X POST "$GATEWAY/api/channels/$CHANNEL/messages" \
         -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' -d "{\"text\":\"$1\"}"
 }
 
 request_channels() {
-    curl -s -o /dev/null -D - "$GATEWAY/api/channels" -H "Authorization: Bearer $TOKEN" \
+    curl -sk -o /dev/null -D - "$GATEWAY/api/channels" -H "Authorization: Bearer $TOKEN" \
         | tr -d '\r' | awk '/^HTTP/{s=$2} tolower($1)=="x-upstream-instance:"{u=$NF} END{print s" "u}'
 }
 
@@ -210,14 +223,14 @@ part5() {
     docker compose logs --no-log-prefix --since "$since" notification-service 2>/dev/null | grep -E "tentativa|DLQ"
     pause
     step "Publicando direto na fila um evento com JSON inválido (pela API do RabbitMQ)..."
-    curl -s -u guest:guest -H 'Content-Type: application/json' -X POST "$RABBIT_API/exchanges/%2F/amq.default/publish" \
+    curl -sk -u guest:guest -H 'Content-Type: application/json' -X POST "$RABBIT_API/exchanges/%2F/amq.default/publish" \
         -d '{"properties":{},"routing_key":"notifications.message-created.v1","payload":"{isto nao e json","payload_encoding":"string"}' >/dev/null
     sleep 2
     docker compose logs --no-log-prefix --since "$since" notification-service 2>/dev/null | grep "JSON inválido"
     step "As duas mensagens estão paradas na DLQ, sem travar a fila principal:"
     docker exec rabbitmq rabbitmqctl list_queues -q name messages | grep -E "^name|notifications\.message-created"
     step "Motivo registrado em cada mensagem da DLQ (cabeçalho x-dead-letter-reason):"
-    curl -s -u guest:guest -H 'Content-Type: application/json' -X POST \
+    curl -sk -u guest:guest -H 'Content-Type: application/json' -X POST \
         "$RABBIT_API/queues/%2F/notifications.message-created.v1.dlq/get" \
         -d '{"count":10,"ackmode":"ack_requeue_true","encoding":"auto"}' \
         | grep -o '"x-dead-letter-reason":"[^"]*"' | sed 's/^/   /'

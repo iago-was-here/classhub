@@ -8,7 +8,18 @@ export MSYS_NO_PATHCONV=1
 cd "$(dirname "$0")"
 
 GREEN='\033[0;32m'; CYAN='\033[0;36m'; RED='\033[0;31m'; YELLOW='\033[1;33m'; NC='\033[0m'
-GATEWAY=${GATEWAY:-http://localhost:8080}
+# Gateway e frontend só ficam expostos pelo Caddy (HTTPS). Usa o DOMAIN do .env (localhost na demo local).
+DOMAIN=${DOMAIN:-$(sed -n 's/^DOMAIN=//p' .env 2>/dev/null)}
+GATEWAY=${GATEWAY:-https://${DOMAIN:-localhost}}
+
+# Cadastro público cria apenas "aluno"; criar canal exige "professor".
+# Promove o usuário direto no banco primário e faz login de novo para obter um JWT com o papel.
+promote_professor() {
+    docker exec postgres-primary psql -U postgres -d communication -qtAc \
+        "UPDATE users SET role = 'professor' WHERE username = '$1'" >/dev/null || return 1
+    curl -sk -X POST "$GATEWAY/api/auth/check" -H 'Content-Type: application/json' \
+        -d "{\"username\":\"$1\",\"password\":\"$2\"}" | sed -n 's/.*"token":"\([^"]*\)".*/\1/p'
+}
 AUTO=0
 [ "$1" = "--auto" ] && AUTO=1
 
@@ -96,18 +107,20 @@ pause
 title "2) PUBLICAÇÃO DO OUTBOX APENAS PELO LÍDER"
 suffix=$RANDOM$RANDOM
 body="{\"name\":\"Demo Bully\",\"username\":\"bully$suffix\",\"email\":\"bully$suffix@classhub.local\",\"password\":\"senha12345\"}"
-TOKEN=$(curl -s -X POST "$GATEWAY/api/auth/create_user" -H 'Content-Type: application/json' -d "$body" \
+TOKEN=$(curl -sk -X POST "$GATEWAY/api/auth/create_user" -H 'Content-Type: application/json' -d "$body" \
     | sed -n 's/.*"token":"\([^"]*\)".*/\1/p')
 [ -z "$TOKEN" ] && { warn "Falha ao criar usuário via gateway ($GATEWAY)."; exit 1; }
+TOKEN=$(promote_professor "bully$suffix" senha12345)
+[ -z "$TOKEN" ] && { warn "Falha ao promover o usuário a professor."; exit 1; }
 
-CHANNEL=$(curl -s -X POST "$GATEWAY/api/channels" -H "Authorization: Bearer $TOKEN" \
+CHANNEL=$(curl -sk -X POST "$GATEWAY/api/channels" -H "Authorization: Bearer $TOKEN" \
     -H 'Content-Type: application/json' -d '{"name":"Demo Eleicao Bully","description":"demo"}' \
     | sed -n 's/.*"channel":{"id":"\([^"]*\)".*/\1/p')
 [ -z "$CHANNEL" ] && { warn "Falha ao criar canal."; exit 1; }
 
 before_send=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 step "Enviando mensagem 1 via Gateway..."
-MSG1=$(curl -s -X POST "$GATEWAY/api/channels/$CHANNEL/messages" \
+MSG1=$(curl -sk -X POST "$GATEWAY/api/channels/$CHANNEL/messages" \
     -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
     -d '{"text":"Mensagem antes da queda do lider"}')
 echo "   Resposta: $MSG1"
@@ -150,10 +163,10 @@ pause
 title "4) CONTINUIDADE DO OUTBOX SEM DUPLICIDADE"
 after_failover=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 step "Enviando duas novas mensagens com $LEADER fora do ar..."
-curl -s -o /dev/null -w '   Mensagem 2 -> HTTP %{http_code}\n' -X POST "$GATEWAY/api/channels/$CHANNEL/messages" \
+curl -sk -o /dev/null -w '   Mensagem 2 -> HTTP %{http_code}\n' -X POST "$GATEWAY/api/channels/$CHANNEL/messages" \
     -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
     -d '{"text":"Mensagem 2 apos failover"}'
-curl -s -o /dev/null -w '   Mensagem 3 -> HTTP %{http_code}\n' -X POST "$GATEWAY/api/channels/$CHANNEL/messages" \
+curl -sk -o /dev/null -w '   Mensagem 3 -> HTTP %{http_code}\n' -X POST "$GATEWAY/api/channels/$CHANNEL/messages" \
     -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
     -d '{"text":"Mensagem 3 apos failover"}'
 
