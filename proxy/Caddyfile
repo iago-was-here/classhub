@@ -8,13 +8,12 @@
 		reverse_proxy gateway:8080
 	}
 
-	# WebSocket de notificações -> balanceador das réplicas do Notification
+	# WebSocket de notificações -> API Gateway (valida Origin/ticket e roteia para lb:8083)
 	handle /ws* {
-		reverse_proxy lb:8083
+		reverse_proxy gateway:8080
 	}
 
 	# Painel de monitoramento (Dozzle), protegido por senha.
-	# O hash vem do .env: MONITOR_PASSWORD_HASH (gerado com "caddy hash-password").
 	handle /monitor* {
 		basic_auth {
 			{$MONITOR_USER} {$MONITOR_PASSWORD_HASH}
