@@ -14,7 +14,11 @@ function createAuthClient({ url, timeoutMs = 3000 }) {
             const data = await response.json();
             if (!data.valid || typeof data.user_id !== 'string') return null;
 
-            return { id: data.user_id, email: data.user };
+            return {
+                id: data.user_id,
+                email: data.user,
+                role: data.role || 'aluno'
+            };
         }
     };
 }

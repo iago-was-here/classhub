@@ -87,25 +87,18 @@ const ClassHubAuth = {
    * @param {string} newPassword 
    * @returns {Promise<{success: boolean, data?: object, error?: string}>}
    */
-  async resetPassword(email, newPassword) {
+  async resetPassword(email, token, newPassword) {
     try {
       const response = await fetch(CONFIG.ENDPOINTS.RESET_PASSWORD, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email, new_password: newPassword, password: newPassword })
+        body: JSON.stringify({ email, token, new_password: newPassword })
       });
 
       const data = await response.json().catch(() => ({}));
 
       if (response.ok) {
         return { success: true, data };
-      }
-
-      if (response.status === 404) {
-        return {
-          success: false,
-          error: data.error || 'Usuário não encontrado com o e-mail informado.'
-        };
       }
 
       return {
@@ -116,16 +109,11 @@ const ClassHubAuth = {
       console.error('[ClassHub Auth] Erro de rede:', err);
       return {
         success: false,
-        error: 'Não foi possível conectar ao servidor (Gateway na porta 8080).'
+        error: 'Não foi possível conectar ao servidor.'
       };
     }
   },
 
-  /**
-   * Solicita envio de e-mail de recuperação de senha
-   * @param {string} email 
-   * @returns {Promise<{success: boolean, message?: string, error?: string}>}
-   */
   async recoverPassword(email) {
     try {
       const response = await fetch(CONFIG.ENDPOINTS.RECOVER_PASSWORD, {
@@ -139,14 +127,7 @@ const ClassHubAuth = {
       if (response.ok) {
         return {
           success: true,
-          message: data.message || 'Seu e-mail de recuperação foi enviado!'
-        };
-      }
-
-      if (response.status === 404) {
-        return {
-          success: false,
-          error: data.error || 'E-mail não encontrado no banco de dados.'
+          message: data.message || 'Se o e-mail estiver cadastrado, um token temporário foi gerado.'
         };
       }
 
@@ -158,7 +139,7 @@ const ClassHubAuth = {
       console.error('[ClassHub Auth] Erro de rede:', err);
       return {
         success: false,
-        error: 'Não foi possível conectar ao servidor (Gateway na porta 8080).'
+        error: 'Não foi possível conectar ao servidor.'
       };
     }
   },

@@ -89,6 +89,13 @@ function createApp({ authClient, messageStore }) {
         const user = await authenticate(req, res);
         if (!user) return undefined;
 
+        if (user.role !== 'professor' && user.role !== 'admin') {
+            return res.status(403).json({
+                success: false,
+                error: 'Apenas professores podem criar canais de disciplina'
+            });
+        }
+
         const name = typeof req.body?.name === 'string' ? req.body.name.trim() : '';
         const description = typeof req.body?.description === 'string' ? req.body.description.trim() : '';
         if (!name || name.length > 120 || description.length > 1000) {

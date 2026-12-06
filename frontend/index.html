@@ -243,11 +243,20 @@
 
       // 2. Preenchimento de dados do Perfil no Rodapé da Sidebar
       // "abaixo deixe o nome da pessoa e o nome do user que ela criou ao se cadastrar"
+      const roleLabels = { professor: 'Professor', admin: 'Admin', aluno: 'Aluno' };
+      const roleLabel = roleLabels[user?.role] || 'Aluno';
       const displayName = user?.name || 'Estudante IF';
-      const displayUsername = user?.username ? `@${user.username}` : (user?.email ? `@${user.email.split('@')[0]}` : '@estudante');
-      
+      const displayUsername = user?.username
+        ? `@${user.username} • ${roleLabel}`
+        : `@estudante • ${roleLabel}`;
+
       document.getElementById('user-display-name').textContent = displayName;
       document.getElementById('user-display-username').textContent = displayUsername;
+
+      if (user?.role !== 'professor' && user?.role !== 'admin') {
+        const newChannelBtn = document.getElementById('btn-open-new-channel');
+        if (newChannelBtn) newChannelBtn.style.display = 'none';
+      }
 
       // Iniciais do Avatar
       const initials = displayName.split(' ').map(n => n[0]).filter(Boolean).slice(0, 2).join('').toUpperCase() || 'U';

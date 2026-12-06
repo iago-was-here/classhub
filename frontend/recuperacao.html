@@ -51,8 +51,8 @@
           <div id="auth-alert" class="suap-alert" role="alert"></div>
 
           <!-- Formulário de Recuperação -->
+         <!-- Etapa 1: Solicitar Geração do Token -->
           <form id="recuperacao-form" novalidate>
-            <!-- E-mail -->
             <div class="form-group-suap">
               <label for="email" class="form-label-suap">
                 <i class="bi bi-envelope-fill"></i> E-mail Cadastrado:
@@ -69,19 +69,77 @@
               <div id="email-feedback" class="invalid-feedback-suap"></div>
             </div>
 
-            <!-- Botão de Ação -->
             <button type="submit" id="btn-submit" class="btn-suap-primary">
-              <i class="bi bi-send-fill me-2"></i> Enviar e-mail de recuperação
+              <i class="bi bi-key-fill me-2"></i> Solicitar token de recuperação
             </button>
-
-            <!-- Rodapé do Card: Retornar ao Login -->
-            <div class="auth-card-footer">
-              Lembrou sua senha de acesso?
-              <a href="login.html" class="link-suap">
-                Voltar para a tela de login
-              </a>
-            </div>
           </form>
+
+          <!-- Etapa 2: Informar Token Temporário e Nova Senha -->
+          <form id="redefinicao-form" class="mt-4 d-none" novalidate>
+            <div class="form-group-suap">
+              <label for="reset-token" class="form-label-suap">
+                <i class="bi bi-shield-check"></i> Token de Recuperação:
+              </label>
+              <input 
+                type="text" 
+                id="reset-token" 
+                name="reset-token" 
+                class="form-control-suap" 
+                placeholder="Cole o token temporário"
+                autocomplete="one-time-code"
+                required
+              >
+              <div id="token-feedback" class="invalid-feedback-suap"></div>
+            </div>
+
+            <div class="form-group-suap">
+              <label for="new-password" class="form-label-suap">
+                <i class="bi bi-shield-lock-fill"></i> Nova Senha (mín. 8 caracteres):
+              </label>
+              <div class="password-wrapper">
+                <input 
+                  type="password" 
+                  id="new-password" 
+                  name="new-password" 
+                  class="form-control-suap" 
+                  placeholder="Mínimo de 8 caracteres"
+                  autocomplete="new-password"
+                  required
+                >
+                <button type="button" id="toggle-new-password" class="password-toggle-btn" aria-label="Mostrar ou ocultar senha">
+                  <i class="bi bi-eye"></i>
+                </button>
+              </div>
+              <div id="new-password-feedback" class="invalid-feedback-suap"></div>
+            </div>
+
+            <div class="form-group-suap">
+              <label for="confirm-new-password" class="form-label-suap">
+                <i class="bi bi-check2-circle"></i> Confirmar Nova Senha:
+              </label>
+              <input 
+                type="password" 
+                id="confirm-new-password" 
+                name="confirm-new-password" 
+                class="form-control-suap" 
+                placeholder="Repita a nova senha"
+                autocomplete="new-password"
+                required
+              >
+              <div id="confirm-new-password-feedback" class="invalid-feedback-suap"></div>
+            </div>
+
+            <button type="submit" id="btn-reset-submit" class="btn-suap-primary">
+              <i class="bi bi-check-lg me-2"></i> Redefinir Senha
+            </button>
+          </form>
+
+          <div class="auth-card-footer">
+            Lembrou sua senha de acesso?
+            <a href="login.html" class="link-suap">
+              Voltar para a tela de login
+            </a>
+          </div>
 
         </div>
       </main>
