@@ -3,6 +3,8 @@ const { after, before, test } = require('node:test');
 const { createApp } = require('../src/http/app');
 const { NotChannelMemberError } = require('../src/domain/errors');
 const CHANNEL_ID = '123e4567-e89b-42d3-a456-426614174000';
+const INVITE_CODE = 'ABCD2345';
+const channelAccess = { id: CHANNEL_ID, name: 'Sistemas Distribuídos', createdBy: 'user-123', inviteCode: INVITE_CODE, isMember: false };
 
 let server;
 let baseUrl;
@@ -27,8 +29,15 @@ before(async () => {
                 return { id: CHANNEL_ID, ...input, memberCount: 1, isMember: true };
             },
             async listChannels() {
-                return [{ id: CHANNEL_ID, name: 'Sistemas Distribuídos', isMember: false }];
+                return [{ id: CHANNEL_ID, name: 'Sistemas Distribuídos', createdBy: 'user-123', inviteCode: INVITE_CODE, isMember: false }];
             },
+            async findChannelAccess({ channelId }) {
+                return channelId === CHANNEL_ID ? { ...channelAccess } : null;
+            },
+            async findChannelByInviteCode({ inviteCode }) {
+                return inviteCode === INVITE_CODE ? { ...channelAccess } : null;
+            },
+            async updateInviteCode() { return true; },
             async subscribe() { return true; },
             async unsubscribe({ userId }) {
                 return { createdBy: 'user-123', removed: userId !== 'user-123' };
@@ -131,6 +140,44 @@ test('creates discoverable channels and supports idempotent subscriptions', asyn
     });
     assert.equal(subscribed.status, 201);
     assert.deepEqual(await subscribed.json(), { success: true, subscribed: true });
+});
+
+test('requires the invite code to join a channel', async () => {
+    const post = (path, token, body) => fetch(`${baseUrl}${path}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: body ? JSON.stringify(body) : undefined
+    });
+    const subscriptions = `/api/channels/${CHANNEL_ID}/subscriptions`;
+
+    const missing = await post(subscriptions, 'student-token');
+    assert.equal(missing.status, 403);
+    assert.equal((await missing.json()).error, 'Informe o código de convite do canal');
+    assert.equal((await post(subscriptions, 'student-token', { inviteCode: 'WRONG234' })).status, 403);
+    assert.equal((await post(subscriptions, 'student-token', { inviteCode: 'abcd-2345' })).status, 201);
+
+    const joined = await post('/api/channels/join', 'student-token', { inviteCode: ' abcd2345 ' });
+    assert.equal(joined.status, 201);
+    assert.deepEqual(await joined.json(), { success: true, subscribed: true, channelId: CHANNEL_ID });
+    assert.equal((await post('/api/channels/join', 'student-token', { inviteCode: 'XYZ' })).status, 400);
+    assert.equal((await post('/api/channels/join', 'student-token', { inviteCode: 'ZZZZZZZZ' })).status, 403);
+});
+
+test('only the channel creator sees and regenerates the invite code', async () => {
+    const list = async (token) => (await (await fetch(`${baseUrl}/api/channels`, {
+        headers: { Authorization: `Bearer ${token}` }
+    })).json()).channels[0];
+    assert.equal((await list('student-token')).inviteCode, null);
+    assert.equal((await list('valid-token')).inviteCode, INVITE_CODE);
+
+    const regenerate = (token) => fetch(`${baseUrl}/api/channels/${CHANNEL_ID}/invite-code`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` }
+    });
+    assert.equal((await regenerate('student-token')).status, 403);
+    const regenerated = await regenerate('valid-token');
+    assert.equal(regenerated.status, 200);
+    assert.match((await regenerated.json()).inviteCode, /^[A-Z2-9]{8}$/);
 });
 
 test('lets members leave a channel but not its creator', async () => {

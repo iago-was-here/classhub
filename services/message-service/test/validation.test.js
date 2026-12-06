@@ -9,7 +9,29 @@ const {
     validateMessageText
 } = require('../src/domain/validation');
 
+const {
+    INVITE_CODE_ALPHABET,
+    generateInviteCode,
+    normalizeInviteCode,
+    validateInviteCode
+} = require('../src/domain/invite-code');
+
 const CHANNEL_ID = '123e4567-e89b-42d3-a456-426614174000';
+
+test('invite codes are random, unambiguous and normalized', () => {
+    const codes = new Set(Array.from({ length: 50 }, generateInviteCode));
+    assert.equal(codes.size, 50);
+    for (const code of codes) {
+        assert.equal(code.length, 8);
+        assert.ok([...code].every((char) => INVITE_CODE_ALPHABET.includes(char)));
+    }
+    assert.equal(normalizeInviteCode(' abcd-2345 '), 'ABCD2345');
+    assert.equal(normalizeInviteCode(undefined), '');
+    assert.equal(validateInviteCode('abcd 2345'), 'ABCD2345');
+    assert.throws(() => validateInviteCode('ABC'), ValidationError);
+    assert.throws(() => validateInviteCode('ABCD234!'), ValidationError);
+    assert.throws(() => validateInviteCode(null), ValidationError);
+});
 
 test('message text is trimmed and limited to 5000 characters', () => {
     assert.equal(validateMessageText('  Olá  '), 'Olá');

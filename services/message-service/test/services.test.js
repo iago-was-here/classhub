@@ -5,6 +5,7 @@ const {
     ChannelCreatorCannotLeaveError,
     ChannelNotFoundError,
     ForbiddenError,
+    InvalidInviteCodeError,
     ValidationError
 } = require('../src/domain/errors');
 const { createChannelService } = require('../src/services/channel-service');
@@ -15,7 +16,8 @@ const silentLog = { log: () => {}, warn: () => {}, error: () => {} };
 test('channel service enforces RBAC before touching the repository', async () => {
     const calls = [];
     const service = createChannelService({
-        repository: { async createChannel(input) { calls.push(input); return { id: 'c1', ...input }; } }
+        repository: { async createChannel(input) { calls.push(input); return { id: 'c1', ...input }; } },
+        newInviteCode: () => 'CODE2345'
     });
 
     assert.throws(
@@ -29,7 +31,7 @@ test('channel service enforces RBAC before touching the repository', async () =>
     assert.equal(calls.length, 0);
 
     const channel = await service.createChannel({ user: { id: 'p1', role: 'professor' }, name: ' SD ', description: 'd' });
-    assert.deepEqual(calls, [{ userId: 'p1', name: 'SD', description: 'd' }]);
+    assert.deepEqual(calls, [{ userId: 'p1', name: 'SD', description: 'd', inviteCode: 'CODE2345' }]);
     assert.equal(channel.id, 'c1');
 });
 
@@ -58,6 +60,74 @@ test('channel service lets members leave but keeps the creator in the channel', 
         ChannelNotFoundError
     );
     assert.deepEqual([...members], ['c1:p1']);
+});
+
+function createInviteRepository() {
+    const channel = { id: 'c1', name: 'SD', createdBy: 'p1', inviteCode: 'ABCD2345' };
+    const members = new Set(['p1']);
+    return {
+        channel,
+        members,
+        async listChannels() { return [{ ...channel, isMember: false }]; },
+        async findChannelAccess({ channelId, userId }) {
+            return channelId === channel.id ? { ...channel, isMember: members.has(userId) } : null;
+        },
+        async findChannelByInviteCode({ inviteCode }) {
+            return inviteCode === channel.inviteCode ? { ...channel } : null;
+        },
+        async updateInviteCode({ inviteCode }) { channel.inviteCode = inviteCode; return true; },
+        async subscribe({ userId }) {
+            const created = !members.has(userId);
+            members.add(userId);
+            return created;
+        }
+    };
+}
+
+test('channel service authorizes joining with the invite code', async () => {
+    const repository = createInviteRepository();
+    const service = createChannelService({ repository });
+    const student = { id: 's1', role: 'aluno' };
+
+    await assert.rejects(service.subscribe({ user: student, channelId: 'c1' }), InvalidInviteCodeError);
+    await assert.rejects(service.subscribe({ user: student, channelId: 'c1', inviteCode: 'XXXX2345' }), InvalidInviteCodeError);
+    await assert.rejects(service.subscribe({ user: student, channelId: 'nope', inviteCode: 'ABCD2345' }), ChannelNotFoundError);
+    assert.equal(repository.members.has('s1'), false);
+
+    assert.equal(await service.subscribe({ user: student, channelId: 'c1', inviteCode: 'abcd-2345' }), true);
+    assert.equal(await service.subscribe({ user: student, channelId: 'c1' }), false, 'members re-subscribe without code');
+    assert.equal(await service.subscribe({ user: { id: 'a1', role: 'admin' }, channelId: 'c1' }), true, 'admin bypass');
+    await assert.rejects(
+        service.subscribe({ user: { id: 'p2', role: 'professor' }, channelId: 'c1' }),
+        InvalidInviteCodeError
+    );
+
+    assert.deepEqual(
+        await service.joinByInviteCode({ user: { id: 's2', role: 'aluno' }, inviteCode: 'abcd2345' }),
+        { channelId: 'c1', created: true }
+    );
+    await assert.rejects(service.joinByInviteCode({ user: student, inviteCode: 'ZZZZ2345' }), InvalidInviteCodeError);
+    await assert.rejects(service.joinByInviteCode({ user: student, inviteCode: '' }), ValidationError);
+});
+
+test('channel service hides and regenerates the invite code by role', async () => {
+    const repository = createInviteRepository();
+    const service = createChannelService({ repository, newInviteCode: () => 'NEWC0DE2' });
+
+    assert.equal((await service.listChannels({ user: { id: 's1', role: 'aluno' } }))[0].inviteCode, null);
+    assert.equal((await service.listChannels({ user: { id: 'p1', role: 'professor' } }))[0].inviteCode, 'ABCD2345');
+    assert.equal((await service.listChannels({ user: { id: 'a1', role: 'admin' } }))[0].inviteCode, 'ABCD2345');
+
+    await assert.rejects(
+        service.regenerateInviteCode({ user: { id: 'p2', role: 'professor' }, channelId: 'c1' }),
+        ForbiddenError
+    );
+    assert.equal(await service.regenerateInviteCode({ user: { id: 'p1', role: 'professor' }, channelId: 'c1' }), 'NEWC0DE2');
+    assert.equal(repository.channel.inviteCode, 'NEWC0DE2');
+    await assert.rejects(
+        service.regenerateInviteCode({ user: { id: 'a1', role: 'admin' }, channelId: 'nope' }),
+        ChannelNotFoundError
+    );
 });
 
 test('message service ticks the clock, persists and notifies peers in order', async () => {
