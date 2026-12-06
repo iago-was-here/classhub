@@ -129,9 +129,15 @@
           </div>
         </div>
 
-        <div class="header-status-badge">
-          <span class="status-dot"></span>
-          <span>Online no Gateway</span>
+        <div class="chat-header-actions">
+          <button id="btn-leave-channel" class="btn-leave-channel" title="Sair do canal" hidden>
+            <i class="bi bi-box-arrow-left"></i>
+            <span>Sair do canal</span>
+          </button>
+          <div class="header-status-badge">
+            <span class="status-dot"></span>
+            <span>Online no Gateway</span>
+          </div>
         </div>
       </header>
 
@@ -282,6 +288,7 @@
       const chatInput = document.getElementById('chat-input');
       const messagesContainer = document.getElementById('messages-container');
       const messagesStream = document.getElementById('messages-stream');
+      const leaveChannelBtn = document.getElementById('btn-leave-channel');
 
       async function apiRequest(path, options = {}) {
         const response = await fetch(`${CONFIG.GATEWAY_URL}${path}`, {
@@ -329,6 +336,7 @@
         }
 
         activeChannel = null;
+        leaveChannelBtn.hidden = true;
         activeTitleEl.textContent = 'Selecione ou crie um canal';
         activeDescEl.textContent = 'Inscreva-se em um canal para acompanhar as mensagens.';
         welcomeTitleEl.textContent = 'Nenhum canal inscrito';
@@ -345,6 +353,8 @@
           channel.memberCount += 1;
         }
         activeChannel = channel;
+        // O criador não pode sair do próprio canal (regra do Message Service).
+        leaveChannelBtn.hidden = channel.createdBy === user?.id;
         activeTitleEl.textContent = `# ${channel.name}`;
         activeDescEl.textContent = channel.description || `Discussões e tópicos de ${channel.name}.`;
         welcomeTitleEl.textContent = `Bem-vindo(a) ao canal #${channel.name}!`;
@@ -416,6 +426,24 @@
           isSystem: true
         });
       }
+
+      // Sair do canal ativo
+      async function leaveActiveChannel() {
+        const channel = activeChannel;
+        if (!channel || !window.confirm(`Deseja sair do canal #${channel.name}?`)) return;
+        leaveChannelBtn.disabled = true;
+        try {
+          await apiRequest(`/api/channels/${channel.id}/subscriptions`, { method: 'DELETE' });
+          activeChannel = null;
+          await loadChannels();
+        } finally {
+          leaveChannelBtn.disabled = false;
+        }
+      }
+
+      leaveChannelBtn.addEventListener('click', () => {
+        leaveActiveChannel().catch(showOperationError);
+      });
 
       // Busca de Canais na Sidebar
       const searchInput = document.getElementById('channel-search');
