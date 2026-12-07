@@ -3,7 +3,7 @@ ALTER TABLE channels
     ADD COLUMN IF NOT EXISTS invite_code VARCHAR(16);
 
 UPDATE channels
-SET invite_code = UPPER(SUBSTRING(MD5(RANDOM()::text || id::text) FROM 1 FOR 8))
+SET invite_code = UPPER(SUBSTRING(gen_random_uuid()::text FROM 1 FOR 8))
 WHERE invite_code IS NULL;
 
 ALTER TABLE channels
