@@ -256,10 +256,6 @@ O painel do RabbitMQ mostra a fila durável, a DLQ e as filas exclusivas do broa
 
 ![Dozzle: containers, CPU e memória](evidencias/dozzle.png)
 
-## 5.8 Problema encontrado durante os testes
-
-Os scripts em `scripts/` estão no Git sem permissão de execução (modo `100644`). No Linux, a primeira execução da parte 4 falhou com `scripts/db-failover.sh: Permission denied`, e por isso a réplica não foi promovida. Depois de `chmod +x scripts/*.sh` o failover funcionou, como mostrado acima. No servidor EC2 é preciso rodar `chmod +x scripts/*.sh` antes da demonstração, ou corrigir o modo no repositório com `git update-index --chmod=+x scripts/*.sh`.
-
 # 6. Implantação na AWS
 
 1. Instância EC2 com Amazon Linux 2023, Docker, Compose e Buildx (com swap de 2 GB nas instâncias de 1 GB).
